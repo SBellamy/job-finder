@@ -88,6 +88,12 @@ class CompensationTests(unittest.TestCase):
             with self.subTest(text=text):self.assertIsNone(compensation({},text))
         self.assertIsNone(compensation({'salary_range':{'currency':'EUR','interval':'year','min':90000,'max':110000}},''))
 
+    def test_foreign_salary_paragraph_does_not_contaminate_us_range(self):
+        text = "USA roles: annual base salary is $155,000 USD to $215,000 USD. Canada roles: annual base salary is $140,000 CAD to $200,000 CAD."
+        pay = compensation({}, text)
+        self.assertEqual((pay['minimum'], pay['maximum']), (155000, 215000))
+        self.assertIsNone(compensation({}, 'Annual salary range: $140,000 to $200,000 CAD.'))
+
     def test_bonus_after_salary_does_not_expand_the_base_range(self):
         pay=compensation({},'Annual base salary $80,000–$95,000. You also receive $30,000 annual bonus.')
         self.assertEqual((pay['minimum'],pay['maximum']),(80000,95000))

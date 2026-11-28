@@ -9,9 +9,20 @@ from job_finder.models import JobRecord, SourceConfig
 from job_finder.normalize import contains_phrase, normalize_whitespace
 from job_finder.profile import SearchProfile, assess_fit
 
+RANKING_VERSION = "2026-11-28-experience-v1"
+
 
 POSITIVE_KEYWORDS = {
     "aws": 20,
+    "cloudformation": 10,
+    "docker": 6,
+    "ecs": 6,
+    "jenkins": 6,
+    "teamcity": 6,
+    "python": 4,
+    "bash": 4,
+    "disaster recovery": 8,
+    "configuration management": 6,
     "terraform": 18,
     "ansible": 12,
     "ci/cd": 12,
@@ -44,6 +55,18 @@ NEGATIVE_KEYWORDS = {
 
 TITLE_WEIGHTS = {
     "devops": 18,
+    "devsecops": 18,
+    "linux engineer": 12,
+    "linux systems": 12,
+    "systems engineer": 12,
+    "systems administrator": 12,
+    "system administrator": 12,
+    "cloud administrator": 12,
+    "production engineer": 12,
+    "developer productivity": 12,
+    "engineering productivity": 12,
+    "developer tools": 12,
+    "mlops": 12,
     "cloudops": 18,
     "cloud operations": 16,
     "cloud engineer": 12,
@@ -66,6 +89,9 @@ TITLE_WEIGHTS = {
 }
 
 OFF_TARGET_TITLE_WEIGHTS = {
+    "embedded": -40,
+    "firmware": -40,
+    "electrical": -40,
     "finance": -45,
     "accounting": -45,
     "tax": -45,
@@ -370,7 +396,36 @@ def _score_role_profile(text: str, title_text: str, *, has_target_title: bool) -
     return score, reasons
 
 
+# Match actions and objects within a sentence, rather than treating a list of
+# technology names as evidence of ownership. These are ranking hints, not a
+# claim that the candidate satisfies every requirement in a posting.
+RESPONSIBILITY_OBJECTS = {
+    "infrastructure operations": r"(?:cloud infrastructure|aws infrastructure|linux (?:systems|servers)|infrastructure as code|bare[- ]metal|virtualized environments|container (?:platform|infrastructure)|compute infrastructure)",
+    "delivery workflows": r"(?:ci/cd|cicd|(?:build|deployment|release|delivery) (?:pipelines|workflows)|build systems|release (?:engineering|processes))",
+    "production reliability": r"(?:production reliability|incident response|disaster recovery|observability|monitoring|on[- ]call|service reliability)",
+    "developer tooling": r"(?:internal (?:tools|tooling|developer platforms)|developer (?:tools|tooling|workflows|productivity|experience)|engineering productivity|self[- ]service (?:infrastructure|platform))",
+}
+OWNERSHIP_ACTION = r"\b(?:(?:own|manag|operat|provision|configur|automat|build|maintain|design|improv|develop|support|lead|run)(?:e|es|s|d|ed|ing|ning)?|built|led|ran)\b"
+
+
+def responsibility_evidence(description: str) -> list[str]:
+    fragments = re.split(r"[.!?;\n•▪]+", description.casefold())
+    evidence = set()
+    for fragment in fragments:
+        # A neighboring team owning something does not establish this role's
+        # responsibility. Keep such ambiguous collaboration clauses neutral.
+        if re.search(r"(?:work|partner|collaborat|liais|interact)\w* with.{0,80}\bteam\b", fragment):
+            continue
+        if re.search(r"\b(?:do not|don't|not responsible|no responsibility)\b", fragment):
+            continue
+        for label, objects in RESPONSIBILITY_OBJECTS.items():
+            if re.search(OWNERSHIP_ACTION + r"[^.!?;]{0,100}\b" + objects + r"\b", fragment):
+                evidence.add(label)
+    return sorted(evidence)
+
+
 def score_job(job: JobRecord, source: SourceConfig, feedback_profile: FeedbackProfile | None = None, search_profile: SearchProfile | None = None) -> tuple[int, list[str], bool]:
+    job.metadata["ranking_version"] = RANKING_VERSION
     text = normalize_whitespace(" ".join([job.title, job.description_text, job.location_text])).lower()
     title_text = normalize_whitespace(job.title).lower()
     score = 0
@@ -402,6 +457,10 @@ def score_job(job: JobRecord, source: SourceConfig, feedback_profile: FeedbackPr
     title_score, title_reasons, has_target_title = _score_title_alignment(title_text, positive_matches)
     score += title_score
     reasons.extend(title_reasons)
+
+    responsibilities = responsibility_evidence(job.description_text)
+    score += 5 * len(responsibilities)
+    reasons.extend(f"responsibilities include {label}" for label in responsibilities)
 
     role_profile_score, role_profile_reasons = _score_role_profile(text, title_text, has_target_title=has_target_title)
     score += role_profile_score
@@ -437,7 +496,7 @@ def score_job(job: JobRecord, source: SourceConfig, feedback_profile: FeedbackPr
         score += feedback_adjustment
         reasons.extend(feedback_reasons)
 
-    infrastructure_intent = any(contains_phrase(text, phrase) for phrase in {
+    infrastructure_intent = len(responsibilities) >= 2 or any(contains_phrase(text, phrase) for phrase in {
         "cloud infrastructure", "infrastructure as code", "site reliability",
         "deployment pipelines", "build pipelines", "release pipelines",
         "production reliability", "developer tooling", "linux systems",
@@ -447,7 +506,23 @@ def score_job(job: JobRecord, source: SourceConfig, feedback_profile: FeedbackPr
     }) >= 2
     if business_systems_specialist:
         reasons.append("business-systems specialization mismatch")
-    off_target = business_systems_specialist or any(contains_phrase(title_text, phrase) for phrase, weight in OFF_TARGET_TITLE_WEIGHTS.items() if weight <= -30)
+    adjacent_platform = bool(re.search(r"\b(?:mlops|machine learning engineer|(?:machine learning|artificial intelligence|ai|data) (?:infrastructure|platform))\b", title_text))
+    operational_platform = adjacent_platform and len(responsibilities) >= 2 and "infrastructure operations" in responsibilities
+    if operational_platform:
+        reasons.append("operational AI/data infrastructure overlap")
+    product_specialist = bool(re.search(r"\b(?:developer|software engineer)\b", title_text)) and bool(re.search(r"\b(?:billing|payments)\b", title_text)) and len(responsibilities) < 2
+    training_specialist = "research engineer" in title_text and sum(bool(re.search(pattern, text)) for pattern in (
+        r"distributed training", r"post[- ]training", r"rl rollouts?", r"reinforcement learning", r"cuda|gpu kernels",
+    )) >= 2
+    if product_specialist:
+        reasons.append("product-development specialization; limited infrastructure ownership evidence")
+    if training_specialist:
+        reasons.append("specialized model-training role")
+    off_target = business_systems_specialist or product_specialist or training_specialist or any(
+        contains_phrase(title_text, phrase)
+        for phrase, weight in OFF_TARGET_TITLE_WEIGHTS.items()
+        if weight <= -30 and not (operational_platform and phrase in {"machine learning", "data platform", "artificial intelligence"})
+    )
     alignment_cap = off_target or (not has_target_title and not infrastructure_intent)
     if alignment_cap:
         score = min(score, 29)

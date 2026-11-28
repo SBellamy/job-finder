@@ -121,6 +121,11 @@ def compensation(metadata: dict[str, Any], description: str) -> dict[str, Any] |
         before = description[max(0, match.start()-100):match.start()]
         after = description[match.end():match.end()+75]
         context = before + match.group() + after
+        # A dollar sign alone is ambiguous. Explicit non-USD currency labels
+        # on either side take precedence over nearby US salary paragraphs.
+        foreign_currency = r"(?:CAD|AUD|NZD|SGD|HKD|EUR|GBP|INR|MXN)"
+        if re.match(r"\s*" + foreign_currency + r"\b", after, re.I) or re.search(r"\b" + foreign_currency + r"\s*$", before, re.I):
+            continue
         if not re.search(r"salary|base pay|base compensation|pay range", context, re.I):
             continue
         if not re.search(r"annual|per year|/\s*(?:yr|year)|yearly|per annum|a year", context, re.I):

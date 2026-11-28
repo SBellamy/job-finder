@@ -111,3 +111,11 @@ test('empty shortlist explains missing remote eligibility without inventing pick
   assert.match(run('emptyText'), /20 newly discovered postings checked/);
   assert.match(run('emptyText'), /none had the required remote\/US eligibility/);
 });
+
+
+test('specialization caveats are not presented as positive fit evidence', () => {
+  const { run } = dashboard();
+  assert.equal(run(`CAUTION_RE.test('specialized model-training role')`), true);
+  assert.equal(run(`CAUTION_RE.test('product-development specialization; limited infrastructure ownership evidence')`), true);
+  assert.equal(run(`CAUTION_RE.test('responsibilities include production reliability')`), false);
+});

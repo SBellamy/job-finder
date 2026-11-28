@@ -15,7 +15,7 @@ const JOB_PAGE_SIZE = 100;
 const FILTER_STORAGE_KEY = "job-finder-filters-v1";
 const VISIT_STORAGE_KEY = "job-finder-last-visit";
 const FILTER_IDS = ["statusFilter", "scoreFilter", "sortFilter", "onlyNewToggle", "confirmedOnlyToggle", "foundFilter", "digestWindow", "availabilityFilter"];
-const CAUTION_RE = /not explicit|not remote|unclear|off-target|generic|weak |heavy|mismatch|contract role|similar to dismissed|salary.*(?:not disclosed|unclear|below|confirm|verify)|seniority (?:outside|not specified)|state restriction/i;
+const CAUTION_RE = /not explicit|not remote|unclear|off-target|generic|weak |heavy|mismatch|specializ|limited infrastructure|contract role|similar to dismissed|salary.*(?:not disclosed|unclear|below|confirm|verify)|seniority (?:outside|not specified)|state restriction/i;
 
 const elements = {
   eligibleCount: document.querySelector("#eligibleCount"),

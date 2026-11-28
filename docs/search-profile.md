@@ -4,13 +4,16 @@ The default ranking is tuned for one personal search. This is a product brief, n
 
 ## Target
 
-- US remote DevOps, SRE, platform, cloud operations and infrastructure work.
+- US remote infrastructure, SRE, platform, DevOps/DevSecOps, cloud operations and Linux/systems work.
+- Adjacent production engineering, developer productivity, internal tooling, build/release and operational AI/data infrastructure roles when responsibilities overlap. Titles are discovery hints, not an allowlist.
 - Hands-on ownership of infrastructure, delivery workflows and production reliability.
 - AWS, Terraform, Ansible, CI/CD, Linux, automation and observability.
 - Release/build engineering and RPM packaging are relevant adjacent roles.
 - Prefer smaller to midsize SaaS companies when source metadata establishes that fit.
 - Deprioritize Kubernetes-heavy specialization; an incidental Kubernetes requirement is a small tradeoff, not an exclusion.
 - Prefer direct employer/ATS postings and avoid repeatedly reviewing copies of the same role.
+
+Ranking also recognizes ownership of infrastructure operations, delivery workflows, production reliability and developer tooling. Action/object phrases in a description contribute bounded bonuses; a technology list alone does not establish those responsibilities. Generic software titles can qualify, and operational AI/data platforms can escape a blanket specialization cap when multiple duties establish infrastructure ownership. Model-training research roles and billing/payment product-development roles with little infrastructure evidence remain lower priority. This is a deterministic approximation, so recommendations still need review.
 
 A GTM/business-systems title combined with Salesforce/ERP platform specialization is treated as off-target even when cloud keywords are present. An infrastructure title that merely mentions integrations with those tools retains its normal ranking.
 

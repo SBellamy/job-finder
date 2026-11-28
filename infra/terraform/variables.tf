@@ -93,7 +93,7 @@ variable "collector_discovery" {
     enabled                        = optional(bool, true)
     strategy                       = optional(string, "bing_rss")
     strategies                     = optional(list(string), [])
-    keywords                       = optional(list(string), ["devops", "sre", "site reliability", "platform engineer", "cloud infrastructure", "terraform", "aws", "observability", "ansible", "automation"])
+    keywords                       = optional(list(string), ["devops", "sre", "site reliability", "platform engineer", "cloud infrastructure", "systems engineer", "developer productivity", "production engineer", "devsecops", "mlops", "terraform", "aws", "observability", "ansible", "automation"])
     pages_per_query                = optional(number, 1)
     max_sources_per_ats            = optional(number, 40)
     max_sources_per_run            = optional(number, 60)
