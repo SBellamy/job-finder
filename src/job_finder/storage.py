@@ -470,7 +470,7 @@ class LocalJsonRepository(JobRepository):
             existing = SourceCatalogRecord.from_item(item)
             existing.company = source.company or existing.company
             existing.careers_url = source.careers_url or existing.careers_url
-            existing.enabled = source.enabled
+            existing.enabled = existing.enabled and source.enabled
             existing.last_seen_at = now
             existing.metadata = {
                 **existing.metadata, **dict(source.metadata),
@@ -1111,7 +1111,7 @@ class DynamoJobRepository(JobRepository):
             record = SourceCatalogRecord.from_item(existing_item)
             record.company = source.company or record.company
             record.careers_url = source.careers_url or record.careers_url
-            record.enabled = source.enabled
+            record.enabled = record.enabled and source.enabled
             record.last_seen_at = now
             record.metadata = {
                 **record.metadata, **dict(source.metadata),
