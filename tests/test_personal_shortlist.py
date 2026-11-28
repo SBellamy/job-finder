@@ -178,6 +178,14 @@ class SourceRotationTests(unittest.TestCase):
                 self.assertEqual(resolve_sources([],DiscoverySettings(),repo),[])
 
 
+            repo.update_source_control(stable_source_id('workable','example'),blocked=False)
+            raw=repo._read_json(repo.sources_path);raw[0]['enabled']=False;repo._write_json(repo.sources_path,raw)
+            self.assertEqual(resolve_sources([SOURCE],DiscoverySettings(),repo),[])
+            with patch('job_finder.collector.discover_sources',return_value=[SOURCE]):
+                self.assertEqual(resolve_sources([],DiscoverySettings(),repo),[])
+            self.assertFalse(repo.get_source_record(stable_source_id('workable','example')).enabled)
+
+
 class EmptyDigestTests(unittest.TestCase):
     def test_no_matches_explains_funnel_without_broadening_window(self):
         with tempfile.TemporaryDirectory() as d:
