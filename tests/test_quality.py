@@ -79,6 +79,34 @@ class RankingTests(unittest.TestCase):
         self.assertLess(make_job(title="Software Engineer", description_text="AWS Terraform Ansible CI/CD Linux").score, 30)
         self.assertGreater(make_job(title="Software Engineer", description_text=keywords + " Own deployment pipelines and production reliability.").score, 60)
 
+    def test_adjacent_titles_with_operational_duties_are_relevant(self):
+        duties = "Manage Linux systems and cloud infrastructure using AWS Terraform Docker Python. Build deployment pipelines. Own incident response and disaster recovery. Develop internal tooling."
+        for title in ["Linux Systems Engineer", "Systems Administrator", "Production Engineer", "Developer Productivity Engineer", "DevSecOps Engineer", "Build and Release Engineer", "Software Engineer", "Machine Learning Engineer", "Machine Learning Platform Engineer", "Artificial Intelligence Infrastructure Engineer", "Data Platform Engineer", "MLOps Engineer"]:
+            with self.subTest(title=title):
+                job = make_job(title=title, description_text=duties)
+                self.assertGreater(job.score, 60)
+                self.assertIn("responsibilities include infrastructure operations", job.score_reasons)
+
+    def test_adjacent_titles_cannot_rescue_unrelated_specializations(self):
+        keywords = "AWS Terraform Linux Docker Python. Build deployment pipelines. Own incident response."
+        for title in ["Embedded Systems Engineer", "Firmware Build Engineer", "Data Scientist", "Data Engineer", "Senior Sales Engineer", "RMA Systems Engineer"]:
+            with self.subTest(title=title):
+                self.assertLess(make_job(title=title, description_text=keywords).score, 30)
+        research = make_job(title="Research Engineer, Infrastructure", description_text=keywords + " Build distributed training and post-training systems with RL rollouts.")
+        self.assertLess(research.score, 30)
+        product = make_job(title="Senior Developer, Billing Platform", description_text="Build payment processing services in Go. Participate in on-call. Design subscription APIs. Annual salary $145,000–$180,000.")
+        self.assertLess(product.score, 30)
+        infrastructure = make_job(title="Software Engineer, Billing Platform", description_text=keywords + " Provision cloud infrastructure and manage Linux systems.")
+        self.assertGreater(infrastructure.score, 60)
+
+    def test_responsibility_evidence_does_not_count_tool_lists_or_neighboring_teams(self):
+        from job_finder.scoring import responsibility_evidence
+        self.assertEqual(responsibility_evidence("AWS Terraform Linux CI/CD observability internal tooling"), [])
+        self.assertEqual(responsibility_evidence("Collaborate with the platform team who own cloud infrastructure and build deployment pipelines."), [])
+        self.assertEqual(responsibility_evidence("You are not responsible for managing cloud infrastructure."), [])
+        self.assertEqual(responsibility_evidence("Manage cloud infrastructure. Build deployment pipelines."), ["delivery workflows", "infrastructure operations"])
+        self.assertEqual(responsibility_evidence("Managing Linux systems and automating release pipelines."), ["delivery workflows", "infrastructure operations"])
+
     def test_incidental_kubernetes_is_not_called_heavy(self):
         incidental = make_job(description_text="AWS Terraform Ansible CI/CD Linux Kubernetes")
         heavy = make_job(description_text="AWS Terraform Ansible CI/CD Linux Kubernetes Helm service mesh")

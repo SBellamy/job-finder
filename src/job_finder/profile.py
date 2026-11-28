@@ -52,6 +52,12 @@ STATE_CODES = dict(pair.split(":") for pair in (
 
 def seniority(title: str, metadata: dict[str, Any]) -> str:
     title = title.casefold()
+    # A multi-level opening can include a suitable level even when its upper
+    # end is Staff. "Senior Staff" by itself remains a Staff role.
+    if re.search(r"\b(?:intermediate|mid[- ]?level|engineer ii)\b.{0,30}\b(?:to|through)\b.{0,20}\b(?:staff|principal)\b", title):
+        return "mid"
+    if re.search(r"\bsenior\s*(?:/|or)\s*(?:staff|principal)\b", title):
+        return "senior"
     if re.search(r"\b(staff|principal|distinguished|fellow)\b", title):
         return "staff"
     if re.search(r"\b(manager|director|vp|vice president|chief|head of)\b", title):
@@ -121,6 +127,11 @@ def compensation(metadata: dict[str, Any], description: str) -> dict[str, Any] |
         before = description[max(0, match.start()-100):match.start()]
         after = description[match.end():match.end()+75]
         context = before + match.group() + after
+        # A dollar sign alone is ambiguous. Explicit non-USD currency labels
+        # on either side take precedence over nearby US salary paragraphs.
+        foreign_currency = r"(?:CAD|AUD|NZD|SGD|HKD|EUR|GBP|INR|MXN)"
+        if re.match(r"\s*" + foreign_currency + r"\b", after, re.I) or re.search(r"\b" + foreign_currency + r"\s*$", before, re.I):
+            continue
         if not re.search(r"salary|base pay|base compensation|pay range", context, re.I):
             continue
         if not re.search(r"annual|per year|/\s*(?:yr|year)|yearly|per annum|a year", context, re.I):
