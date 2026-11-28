@@ -52,6 +52,12 @@ STATE_CODES = dict(pair.split(":") for pair in (
 
 def seniority(title: str, metadata: dict[str, Any]) -> str:
     title = title.casefold()
+    # A multi-level opening can include a suitable level even when its upper
+    # end is Staff. "Senior Staff" by itself remains a Staff role.
+    if re.search(r"\b(?:intermediate|mid[- ]?level|engineer ii)\b.{0,30}\b(?:to|through)\b.{0,20}\b(?:staff|principal)\b", title):
+        return "mid"
+    if re.search(r"\bsenior\s*(?:/|or)\s*(?:staff|principal)\b", title):
+        return "senior"
     if re.search(r"\b(staff|principal|distinguished|fellow)\b", title):
         return "staff"
     if re.search(r"\b(manager|director|vp|vice president|chief|head of)\b", title):

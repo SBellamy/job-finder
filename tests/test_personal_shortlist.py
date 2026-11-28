@@ -123,6 +123,17 @@ class PersonalFitTests(unittest.TestCase):
             row=make_job(title=title,description_text='AWS Terraform Linux. Annual salary $145,000–$165,000.')
             self.assertLess(row.score,30)
 
+    def test_multi_level_opening_keeps_a_matching_lower_level(self):
+        for title, level in [
+            ('SRE, Infrastructure Platforms — AMER (Intermediate to Senior Staff)', 'mid'),
+            ('Senior/Staff Platform Engineer', 'senior'),
+        ]:
+            with self.subTest(title=title):
+                job = make_job(title=title)
+                self.assertEqual(job.metadata['fit']['seniority'], level)
+                self.assertGreaterEqual(job.score, 30)
+        self.assertLess(make_job(title='Senior Staff SRE').score, 30)
+
     def test_explicit_state_restrictions_and_office_locations_are_distinct(self):
         self.assertEqual(restricted_states('Candidates must reside in New York or Massachusetts.'),['MA','NY'])
         self.assertEqual(restricted_states('You must reside in West Virginia.'),['WV'])
