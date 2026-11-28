@@ -89,7 +89,7 @@ class RankingTests(unittest.TestCase):
 
     def test_adjacent_titles_cannot_rescue_unrelated_specializations(self):
         keywords = "AWS Terraform Linux Docker Python. Build deployment pipelines. Own incident response."
-        for title in ["Embedded Systems Engineer", "Firmware Build Engineer", "Data Scientist", "Data Engineer"]:
+        for title in ["Embedded Systems Engineer", "Firmware Build Engineer", "Data Scientist", "Data Engineer", "Senior Sales Engineer", "RMA Systems Engineer"]:
             with self.subTest(title=title):
                 self.assertLess(make_job(title=title, description_text=keywords).score, 30)
         research = make_job(title="Research Engineer, Infrastructure", description_text=keywords + " Build distributed training and post-training systems with RL rollouts.")

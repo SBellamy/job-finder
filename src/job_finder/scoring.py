@@ -89,6 +89,8 @@ TITLE_WEIGHTS = {
 }
 
 OFF_TARGET_TITLE_WEIGHTS = {
+    "sales engineer": -40,
+    "rma": -40,
     "embedded": -40,
     "firmware": -40,
     "electrical": -40,
