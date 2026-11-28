@@ -10,7 +10,7 @@ from urllib.parse import unquote
 
 from job_finder.api import create_source, export_jobs, get_digest, get_freshness, get_job, list_jobs, list_sources, update_job, update_source_control
 from job_finder.collector import collect_sources
-from job_finder.config import load_allowed_origin, load_discovery_settings, load_sources_from_event, load_storage_settings
+from job_finder.config import load_allowed_origin, load_discovery_settings, load_sources_from_event, load_storage_settings, load_search_profile
 from job_finder.models import CrawlRunRecord
 from job_finder.storage import DynamoJobRepository, S3PayloadStore
 
@@ -127,7 +127,7 @@ def collector_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     repository, payload_store = _repository_and_payload_store()
     sources = load_sources_from_event(event)
     discovery_settings = load_discovery_settings(event)
-    run = collect_sources(sources, repository, payload_store, discovery_settings=discovery_settings)
+    run = collect_sources(sources, repository, payload_store, discovery_settings=discovery_settings, search_profile=load_search_profile())
     _emit_crawl_metrics(run)
     return _response(200, {"run": run.to_item()})
 

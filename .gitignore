@@ -16,5 +16,6 @@ build/
 dist/
 .venv/
 data/
+config/search-profile.local.json
 
 *.egg-info/

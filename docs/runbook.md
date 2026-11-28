@@ -21,8 +21,13 @@ For an application rollback, restore the previous reviewed source revision in an
 
 The current stack does not use Lambda aliases with immutable release artifacts, so rollback requires a rebuild/redeploy. Adding versioned artifacts and aliases belongs to R3; do not claim instant rollback until it exists.
 
+## Profile changes
+
+Keep personal settings in ignored local/deployment variables, not README or frontend config. Validate the profile, inspect the saved Terraform plan, then refresh or rescore recent stored candidates with conditional writes. A rescore must not change review fields, availability or observation timestamps. Verify known-below-floor exclusions before pagination/export, unknown-pay retention, preferred seniority and explicit residency restrictions. Check the currently deployed profile identifier against the refreshed records without logging its values.
+
 ## Stale or empty feed
 
+- Read the shortlist diagnostics before changing thresholds: no discoveries, no remote/US matches, fit rejection and later deduplication/publication exclusions are different outcomes. Diagnostics are a capped sample and do not invent older picks.
 - Check the latest completed run and each source's last successful fetch. A recent attempted run can still have failed every source.
 - Compare scheduler activity with the collector log group, error metrics and source catalog. Confirm the scheduler points to the intended function.
 - Run a bounded explicit-source collection to distinguish discovery failures from ATS/provider failures.

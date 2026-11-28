@@ -116,3 +116,15 @@ variable "jobs_use_feed_indexes" {
   type        = bool
   default     = false
 }
+
+variable "search_profile" {
+  description = "Optional personal fit settings. Keep real preferences in private deployment variables."
+  type = object({
+    salary_floor_usd    = optional(number)
+    salary_target_usd   = optional(number)
+    preferred_seniority = optional(list(string), [])
+    remote_states       = optional(list(string), [])
+  })
+  default   = {}
+  sensitive = true
+}

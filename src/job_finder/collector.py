@@ -4,14 +4,17 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
+from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
 from job_finder.ats import fetch_jobs
 from job_finder.discovery import discover_sources
-from job_finder.models import CrawlRunRecord, DiscoverySettings, JobRecord, SourceConfig, stable_job_id, utc_now_iso
+from job_finder.models import CrawlRunRecord, DiscoverySettings, JobRecord, SourceConfig, stable_job_id, stable_source_id, utc_now_iso
 from job_finder.normalize import canonicalize_url, classify_us_location, classify_workplace, description_fingerprint, is_us_location, strip_html
 from job_finder.scoring import FeedbackProfile, build_feedback_profile, score_job
+from job_finder.profile import SearchProfile
+from job_finder.read_model import sort_timestamp
 from job_finder.storage import JobRepository, RawPayloadStore
 
 
@@ -28,6 +31,7 @@ def build_job_record(
     raw_job: dict[str, object],
     raw_payload_key: str | None,
     feedback_profile: FeedbackProfile | None = None,
+    search_profile: SearchProfile | None = None,
 ) -> JobRecord:
     source_job_id = str(raw_job.get("source_job_id")) if raw_job.get("source_job_id") is not None else None
     fallback_url = source.careers_url or f"https://{source.source_type}.local/{source.identifier}/{source_job_id or 'job'}"
@@ -67,7 +71,7 @@ def build_job_record(
         metadata={**dict(raw_job.get("metadata") or {}), "quality_version": "2026-11-15"},
         availability={"state": "open", "checked_at": now},
     )
-    job.score, job.score_reasons, job.is_eligible = score_job(job, source, feedback_profile=feedback_profile)
+    job.score, job.score_reasons, job.is_eligible = score_job(job, source, feedback_profile=feedback_profile, search_profile=search_profile)
     return job
 
 
@@ -95,40 +99,8 @@ def _is_blocked_source(source: SourceConfig) -> bool:
 
 
 def _apply_source_controls(sources: list[SourceConfig]) -> list[SourceConfig]:
-    available_sources = [source for source in sources if not _is_blocked_source(source)]
+    available_sources = [source for source in sources if source.enabled and not _is_blocked_source(source)]
     return sorted(available_sources, key=_source_priority, reverse=True)
-
-
-def _iso_to_datetime(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
-
-
-def _select_low_value_rechecks(
-    repository: JobRepository,
-    *,
-    retry_after_hours: int,
-    limit: int,
-) -> list[SourceConfig]:
-    if limit <= 0:
-        return []
-    threshold = datetime.now(UTC).timestamp() - (retry_after_hours * 3600)
-    selected: list[SourceConfig] = []
-    records = repository.list_source_records(
-        statuses=("low_value",),
-        limit=max(limit * 4, 20),
-    )
-    for record in records:
-        last_checked_at = _iso_to_datetime(record.last_checked_at)
-        if last_checked_at is None or last_checked_at.timestamp() <= threshold:
-            selected.append(record.to_source_config())
-        if len(selected) >= limit:
-            break
-    return selected
 
 
 def resolve_sources(
@@ -136,31 +108,47 @@ def resolve_sources(
     discovery_settings: DiscoverySettings,
     repository: JobRepository,
 ) -> list[SourceConfig]:
+    budget = discovery_settings.max_sources_per_run
     if explicit_sources:
-        return _apply_source_controls(explicit_sources)
-    fresh_sources: list[SourceConfig] = []
+        controlled = []
+        for source in explicit_sources:
+            record = repository.get_source_record(stable_source_id(source.source_type, source.identifier))
+            if record:
+                metadata = {**source.metadata, "blocked": bool(source.metadata.get("blocked")) or bool(record.metadata.get("blocked")),
+                            "priority": record.metadata.get("priority", source.metadata.get("priority", 0))}
+                source = replace(source, enabled=source.enabled and record.enabled, metadata=metadata)
+            controlled.append(source)
+        return _apply_source_controls(controlled)[:budget]
     try:
         fresh_sources = discover_sources(discovery_settings)
     except Exception as exc:
+        fresh_sources = []
         _log_event("collector_discovery_failed", error=str(exc))
         logger.exception("Source discovery failed; continuing with existing source catalog")
     for source in fresh_sources:
         repository.upsert_source(source)
-    active_sources = repository.list_sources(
-        statuses=("manual", "active"),
-        limit=max(discovery_settings.max_sources_per_run * 2, discovery_settings.max_sources_per_ats),
-    )
-    candidate_sources = repository.list_sources(
-        statuses=("candidate",),
-        limit=max(discovery_settings.max_sources_per_run, discovery_settings.max_sources_per_ats),
-    )
-    low_value_sources = _select_low_value_rechecks(
-        repository,
-        retry_after_hours=discovery_settings.low_value_retry_hours,
-        limit=discovery_settings.max_low_value_rechecks_per_run,
-    )
-    combined_sources = _dedupe_sources([*fresh_sources, *active_sources, *candidate_sources, *low_value_sources])
-    return _apply_source_controls(combined_sources)[: discovery_settings.max_sources_per_run]
+    # Catalog quality is useful for display, but repeatedly slicing that order
+    # starves boards outside the first page. Allocate explicit exploration and
+    # recheck lanes, then rotate previously checked boards oldest-first.
+    catalog = repository.list_source_records(enabled_only=True, statuses=(), limit=None)
+    available = [record for record in catalog if not record.metadata.get("blocked")]
+    normal = [record for record in available if record.status in {"manual", "active", "candidate"}]
+    def checked(record):
+        return sort_timestamp(record.last_checked_at)
+    protected = sorted((record for record in normal if record.status == "manual" or _source_priority(record.to_source_config()) > 0),
+                       key=lambda record: (-_source_priority(record.to_source_config()), checked(record), record.source_id))[:max(1, budget // 3)]
+    untested = sorted((record for record in normal if not record.last_checked_at), key=lambda record: (record.first_seen_at, record.source_id))
+    due = sorted((record for record in normal if record.last_checked_at), key=lambda record: (checked(record), -record.last_high_score_jobs, record.source_id))
+    threshold = datetime.now(UTC).timestamp() - discovery_settings.low_value_retry_hours * 3600
+    rechecks = sorted((record for record in available if record.status == "low_value" and checked(record) <= threshold), key=lambda record: (checked(record), record.source_id))[:discovery_settings.max_low_value_rechecks_per_run]
+    selected = _dedupe_sources([record.to_source_config() for record in [*protected, *untested[:max(1, budget // 5)], *rechecks, *due, *untested]])
+    selected = selected[:budget]
+    identifiers = {stable_source_id(source.source_type, source.identifier) for source in selected}
+    _log_event("collector_source_selection", catalog_count=len(catalog), selected_count=len(selected),
+               protected_count=sum(record.source_id in identifiers for record in protected),
+               untested_count=sum(record.source_id in identifiers for record in untested),
+               low_value_rechecks=sum(record.source_id in identifiers for record in rechecks))
+    return selected
 
 
 def collect_sources(
@@ -169,6 +157,7 @@ def collect_sources(
     payload_store: RawPayloadStore,
     *,
     discovery_settings: DiscoverySettings | None = None,
+    search_profile: SearchProfile | None = None,
 ) -> CrawlRunRecord:
     settings = discovery_settings or DiscoverySettings()
     started_monotonic = time.monotonic()
@@ -215,7 +204,7 @@ def collect_sources(
                 payload, raw_jobs = fetch_jobs(source)
                 raw_key = payload_store.store(run.run_id, f"{source.company}-{source.identifier}", payload.get("_raw_body", ""))
                 run.jobs_found += len(raw_jobs)
-                built_jobs = [build_job_record(source, raw_job, raw_key, feedback_profile=feedback_profile) for raw_job in raw_jobs]
+                built_jobs = [build_job_record(source, raw_job, raw_key, feedback_profile=feedback_profile, search_profile=search_profile) for raw_job in raw_jobs]
                 eligible_jobs = sum(1 for job in built_jobs if job.is_eligible)
                 high_score_jobs = sum(1 for job in built_jobs if job.is_eligible and job.score >= 60)
                 total_score = sum(job.score for job in built_jobs)

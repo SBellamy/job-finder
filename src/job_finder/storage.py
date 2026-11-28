@@ -112,6 +112,8 @@ def _job_matches_filters(
         return False
     if eligible_only and not record.is_eligible:
         return False
+    if eligible_only and (record.metadata.get("fit") or {}).get("hard_rejected"):
+        return False
     if only_new and not record.is_new:
         return False
     if confirmed_us_only and record.us_location_confidence != "confirmed":
@@ -248,9 +250,12 @@ class JobRepository(ABC):
         *,
         enabled_only: bool = True,
         statuses: tuple[str, ...] = ("candidate", "active"),
-        limit: int = 100,
+        limit: int | None = 100,
     ) -> list[SourceCatalogRecord]:
         raise NotImplementedError
+
+    def get_source_record(self, source_id: str) -> SourceCatalogRecord | None:
+        return None
 
     @abstractmethod
     def update_source_control(
@@ -501,7 +506,7 @@ class LocalJsonRepository(JobRepository):
         *,
         enabled_only: bool = True,
         statuses: tuple[str, ...] = ("candidate", "active"),
-        limit: int = 100,
+        limit: int | None = 100,
     ) -> list[SourceCatalogRecord]:
         records = [SourceCatalogRecord.from_item(item) for item in self._read_json(self.sources_path)]
         filtered: list[SourceCatalogRecord] = []
@@ -512,6 +517,12 @@ class LocalJsonRepository(JobRepository):
                 continue
             filtered.append(record)
         return _sort_source_records(filtered)[:limit]
+
+    def get_source_record(self, source_id: str) -> SourceCatalogRecord | None:
+        for item in self._read_json(self.sources_path):
+            if item["source_id"] == source_id:
+                return SourceCatalogRecord.from_item(item)
+        return None
 
     def update_source_control(
         self,
@@ -1136,7 +1147,7 @@ class DynamoJobRepository(JobRepository):
         *,
         enabled_only: bool = True,
         statuses: tuple[str, ...] = ("candidate", "active"),
-        limit: int = 100,
+        limit: int | None = 100,
     ) -> list[SourceCatalogRecord]:
         records = [SourceCatalogRecord.from_item(item) for item in self._scan_table(self.sources_table)]
         filtered: list[SourceCatalogRecord] = []
@@ -1147,6 +1158,10 @@ class DynamoJobRepository(JobRepository):
                 continue
             filtered.append(record)
         return _sort_source_records(filtered)[:limit]
+
+    def get_source_record(self, source_id: str) -> SourceCatalogRecord | None:
+        item = self.sources_table.get_item(Key={"source_id": source_id}, ConsistentRead=True).get("Item")
+        return SourceCatalogRecord.from_item(item) if item else None
 
     def update_source_control(
         self,

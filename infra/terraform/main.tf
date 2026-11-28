@@ -19,6 +19,7 @@ locals {
     PROJECT_NAME            = var.project_name
     ENVIRONMENT             = var.environment
     JOBS_USE_FEED_INDEXES   = tostring(var.jobs_use_feed_indexes)
+    JOB_SEARCH_PROFILE_JSON = jsonencode(var.search_profile)
   }
   dashboard_assets = {
     "index.html" = {

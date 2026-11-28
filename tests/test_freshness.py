@@ -225,5 +225,11 @@ class DynamoAvailabilityTests(unittest.TestCase):
         self.assertEqual(calls,2)
         self.assertEqual((stored.status,stored.notes,stored.availability['state']),('applied','keep this','missing'))
 
+    def test_profile_compensation_exports_decimal_values_as_numbers(self):
+        self.repo.upsert_job(job(1,metadata={'fit':{'hard_rejected':False,'seniority':'senior','compensation':{'minimum':100000.5,'maximum':140000,'currency':'USD','interval':'year'}}}))
+        exported=json.loads(export_jobs(self.repo,{'format':'json'})['body'])['items'][0]
+        self.assertEqual(exported['salary_minimum_usd'],100000.5)
+        self.assertEqual(exported['salary_maximum_usd'],140000)
+
 
 if __name__=='__main__':unittest.main()
