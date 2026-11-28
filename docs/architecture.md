@@ -26,7 +26,7 @@ Terraform packages the Python source and uploads the three static frontend asset
 
 Provider-specific adapters produce a common record before normalization and ranking. Job identity uses the ATS provider and provider job ID, with a canonical URL fallback. Upserts preserve first discovery time, review status, notes and review metadata. Last-seen time reflects a successful fetch, not a user action.
 
-The source catalog persists board identity, health, manual priority and blocking. Company size and tags survive catalog round-trips. Search discovery supplements known boards; seeded/manual boards are prioritized. Source quality counts strong eligible matches rather than treating all high keyword scores as useful results.
+The source catalog persists board identity, health, manual priority and blocking. Scheduled selection reserves space for manual/boosted sources, exploration and low-value rechecks, then rotates previously checked boards oldest-first. Discovery cannot monopolize the run budget. Source quality display order is separate from collection scheduling; explicit runs also honor stored block/disable controls. Company size and tags survive catalog round-trips. Search discovery supplements known boards; seeded/manual boards are prioritized. Source quality counts strong eligible matches rather than treating all high keyword scores as useful results.
 
 Feedback distinguishes intent: a duplicate, location mismatch or timing dismissal does not teach a dislike of that title. A company-fit dismissal affects the company, while off-target role feedback affects title tokens. The AWS feedback projection includes the dismiss reason, matching local behavior.
 
@@ -34,7 +34,7 @@ Feedback distinguishes intent: a duplicate, location mismatch or timing dismissa
 
 Keyword matching uses word boundaries so `laws` does not count as AWS and `Business` does not count as US. Overlapping title phrases contribute one title bonus. Obvious off-target titles and generic roles without infrastructure intent cannot cross the default score threshold merely by listing cloud tools.
 
-The shortlist uses a bounded first-seen window, country confirmation by default, duplicate suppression, reviewed-history suppression and a per-company cap. Search, source, first-seen and US-confirmation filters run before pagination and use the same behavior for export. AWS requests project full descriptions only when text search needs them.
+The shortlist uses a bounded first-seen window, country confirmation by default, duplicate suppression, reviewed-history suppression and a per-company cap. Empty results include bounded diagnostics explaining whether discovery, geography, fit or availability removed the candidates; the requested window is never silently broadened. Private salary/seniority/state settings are applied during scoring, with uncertain compensation retained for review. Search, source, first-seen and US-confirmation filters run before pagination and use the same behavior for export. AWS requests project full descriptions only when text search needs them.
 
 ## Reliability
 

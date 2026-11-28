@@ -15,7 +15,7 @@ const JOB_PAGE_SIZE = 100;
 const FILTER_STORAGE_KEY = "job-finder-filters-v1";
 const VISIT_STORAGE_KEY = "job-finder-last-visit";
 const FILTER_IDS = ["statusFilter", "scoreFilter", "sortFilter", "onlyNewToggle", "confirmedOnlyToggle", "foundFilter", "digestWindow", "availabilityFilter"];
-const CAUTION_RE = /not explicit|not remote|unclear|off-target|generic|weak |heavy|mismatch|contract role|similar to dismissed/i;
+const CAUTION_RE = /not explicit|not remote|unclear|off-target|generic|weak |heavy|mismatch|contract role|similar to dismissed|salary.*(?:not disclosed|unclear|below|confirm|verify)|seniority (?:outside|not specified)|state restriction/i;
 
 const elements = {
   eligibleCount: document.querySelector("#eligibleCount"),
@@ -320,7 +320,17 @@ function renderDigest() {
   if (!digest.items?.length) {
     const empty = document.createElement("p");
     empty.className = "muted";
-    empty.textContent = "No fresh picks in this window. Try 3 or 7 days, or review the full feed below.";
+    const diagnostic = digest.diagnostics;
+    const checked = diagnostic?.sample_limited ? `At least ${diagnostic.postings_checked}` : diagnostic?.postings_checked;
+    const explanations = {
+      no_discoveries: "No postings were first discovered in this window.",
+      no_remote_us: `${checked} newly discovered postings checked; none had the required remote/US eligibility.`,
+      below_fit: `${diagnostic?.remote_us_matches} remote/US postings checked; none met the fit criteria.`,
+      availability: "Potential matches need a recent employer observation or are missing/closed.",
+      excluded_after_fit: "Matching postings were already reviewed, duplicates, or over 30 days old.",
+      personal_constraints: "Potential matches did not meet the salary or remote-state requirements.",
+    };
+    empty.textContent = `${explanations[diagnostic?.reason] || "No fresh picks in this window."} Try 3 or 7 days, or review the full feed below.`;
     elements.digestJobs.append(empty);
     return;
   }
@@ -334,7 +344,7 @@ function renderDigest() {
     link.textContent = `${job.company} · ${job.title}`;
     const detail = document.createElement("p");
     detail.className = "muted";
-    detail.textContent = `Fit ${job.score} · ${job.location_text || "Location unclear"} · ${formatJobDate(job.posted_date, "Posted")}`;
+    detail.textContent = `Fit ${job.score} · ${job.location_text || "Location unclear"} · ${formatCompensation(job.compensation)} · ${formatJobDate(job.posted_date, "Posted")}`;
     const reasons = document.createElement("p");
     reasons.className = "muted";
     reasons.textContent = (job.score_reasons || []).filter((reason) => !CAUTION_RE.test(reason)).slice(0, 3).join(" · ");
@@ -589,6 +599,14 @@ function makePill(text) {
   return pill;
 }
 
+function formatCompensation(pay) {
+  if (!pay) return "Pay not disclosed";
+  const money = (value) => new Intl.NumberFormat("en-US", {style:"currency", currency:pay.currency || "USD", maximumFractionDigits:0}).format(value);
+  if (pay.minimum !== null && pay.maximum !== null) return `${money(pay.minimum)}–${money(pay.maximum)} / year`;
+  if (pay.minimum !== null) return `From ${money(pay.minimum)} / year`;
+  return `Up to ${money(pay.maximum)} / year`;
+}
+
 function formatJobDate(value, label) {
   const timestamp = parseSortDate(value);
   return timestamp ? `${label} ${new Date(timestamp).toLocaleDateString()}` : `${label} date unknown`;
@@ -625,6 +643,7 @@ function renderJobs() {
     [
       job.location_text || "Unknown location",
       job.remote_type,
+      formatCompensation(job.compensation),
       formatJobDate(job.posted_date, "Posted"),
       formatJobDate(job.first_seen_at, "Found"),
       job.status,

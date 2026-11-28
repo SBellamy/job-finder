@@ -2,9 +2,19 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 from job_finder.models import DiscoverySettings, SourceConfig
+from job_finder.profile import SearchProfile
+
+
+def load_search_profile() -> SearchProfile:
+    raw = os.environ.get("JOB_SEARCH_PROFILE_JSON")
+    if raw is not None:
+        return SearchProfile.from_dict(json.loads(raw))
+    path = Path(__file__).resolve().parents[2] / "config" / "search-profile.local.json"
+    return SearchProfile.from_dict(json.loads(path.read_text())) if path.exists() else SearchProfile()
 
 
 def load_sources_from_event(event: dict[str, Any]) -> list[SourceConfig]:

@@ -7,6 +7,7 @@ from typing import Iterable
 
 from job_finder.models import JobRecord, SourceConfig
 from job_finder.normalize import contains_phrase, normalize_whitespace
+from job_finder.profile import SearchProfile, assess_fit
 
 
 POSITIVE_KEYWORDS = {
@@ -369,7 +370,7 @@ def _score_role_profile(text: str, title_text: str, *, has_target_title: bool) -
     return score, reasons
 
 
-def score_job(job: JobRecord, source: SourceConfig, feedback_profile: FeedbackProfile | None = None) -> tuple[int, list[str], bool]:
+def score_job(job: JobRecord, source: SourceConfig, feedback_profile: FeedbackProfile | None = None, search_profile: SearchProfile | None = None) -> tuple[int, list[str], bool]:
     text = normalize_whitespace(" ".join([job.title, job.description_text, job.location_text])).lower()
     title_text = normalize_whitespace(job.title).lower()
     score = 0
@@ -447,10 +448,20 @@ def score_job(job: JobRecord, source: SourceConfig, feedback_profile: FeedbackPr
     if business_systems_specialist:
         reasons.append("business-systems specialization mismatch")
     off_target = business_systems_specialist or any(contains_phrase(title_text, phrase) for phrase, weight in OFF_TARGET_TITLE_WEIGHTS.items() if weight <= -30)
-    if off_target or (not has_target_title and not infrastructure_intent):
+    alignment_cap = off_target or (not has_target_title and not infrastructure_intent)
+    if alignment_cap:
         score = min(score, 29)
         reasons.append("weak DevOps/SRE alignment")
 
+    if search_profile is not None and not search_profile.configured:
+        job.metadata["fit"] = {}
+    if search_profile is not None and search_profile.configured:
+        fit, adjustment, fit_reasons, cap = assess_fit(job.title, job.description_text, job.metadata, search_profile)
+        job.metadata["fit"] = fit
+        score += adjustment
+        reasons.extend(fit_reasons)
+        if cap or alignment_cap:
+            score = min(score, 29)
     eligible = job.is_remote and job.is_us_based
     unique_reasons: list[str] = []
     for reason in reasons:

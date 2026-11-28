@@ -94,3 +94,20 @@ test('availability filters share a stable cutoff across cursor pages and exports
   assert.equal(new URL(run('buildJobsUrl().toString()')).searchParams.get('min_score'), null);
   assert.equal(new URL(run('buildJobsUrl().toString()')).searchParams.get('confirmed_us_only'), 'false');
 });
+
+
+test('salary display preserves unknown and open-ended ranges', () => {
+  const { run } = dashboard();
+  assert.equal(run('formatCompensation(null)'), 'Pay not disclosed');
+  assert.equal(run(`formatCompensation({minimum:100000,maximum:140000,currency:'USD'})`), '$100,000–$140,000 / year');
+  assert.equal(run(`formatCompensation({minimum:100000,maximum:null,currency:'USD'})`), 'From $100,000 / year');
+  assert.equal(run(`formatCompensation({minimum:null,maximum:140000,currency:'USD'})`), 'Up to $140,000 / year');
+});
+
+test('empty shortlist explains missing remote eligibility without inventing picks', () => {
+  const { run } = dashboard();
+  run(`renderDigest = ${readFileSync(resolve(__dirname, '../frontend/app.js'), 'utf8').match(/function renderDigest\(\) \{[\s\S]*?\n\}/)[0]};`);
+  run(`state.digest = {count:0,hours:24,items:[],diagnostics:{reason:'no_remote_us',postings_checked:20,sample_limited:false}}; let emptyText; elements.digestJobs.append = (element) => { emptyText = element.textContent; }; renderDigest();`);
+  assert.match(run('emptyText'), /20 newly discovered postings checked/);
+  assert.match(run('emptyText'), /none had the required remote\/US eligibility/);
+});

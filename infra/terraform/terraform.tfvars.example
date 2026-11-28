@@ -34,3 +34,11 @@ collector_discovery = {
 
 # Enable only after the documented feed-index backfill and parity checks.
 jobs_use_feed_indexes = false
+
+# Optional personal fit settings: keep real values in private deployment files.
+# search_profile = {
+#   salary_floor_usd    = null
+#   salary_target_usd   = null
+#   preferred_seniority = []
+#   remote_states      = []
+# }

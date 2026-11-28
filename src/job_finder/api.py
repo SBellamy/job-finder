@@ -46,6 +46,9 @@ def _job_summary(job: Any) -> dict[str, Any]:
     item = job.to_item()
     description = str(item.pop("description_text", "") or "")
     metadata = dict(item.get("metadata") or {})
+    fit = metadata.get("fit") or {}
+    item["compensation"] = fit.get("compensation")
+    item["seniority"] = fit.get("seniority", "unknown")
     item.pop("metadata", None)
     item.pop("raw_payload_s3_key", None)
     item["dismiss_reason"] = metadata.get("dismiss_reason", "")
@@ -151,12 +154,24 @@ def get_job(repository: JobRepository, job_id: str) -> dict[str, Any]:
 def _job_export_row(job: Any) -> dict[str, Any]:
     item = job.to_item()
     metadata = dict(item.get("metadata") or {})
+    fit = metadata.get("fit") or {}
+    pay = fit.get("compensation") or {}
+    def amount(key: str) -> int | float | None:
+        value = pay.get(key)
+        if value is None:
+            return None
+        number = float(value)
+        return int(number) if number.is_integer() else number
     return {
         "company": item.get("company", ""),
         "title": item.get("title", ""),
         "status": item.get("status", ""),
         "applied_at": metadata.get("applied_at", ""),
         "score": item.get("score", ""),
+        "salary_minimum_usd": amount("minimum"),
+        "salary_maximum_usd": amount("maximum"),
+        "salary_period": pay.get("interval", ""),
+        "seniority": fit.get("seniority", "unknown"),
         "location": item.get("location_text", ""),
         "source_type": item.get("source_type", ""),
         "posted_date": item.get("posted_date", ""),
@@ -214,6 +229,10 @@ def _job_export_row_placeholder() -> dict[str, str]:
         "status": "",
         "applied_at": "",
         "score": "",
+        "salary_minimum_usd": "",
+        "salary_maximum_usd": "",
+        "salary_period": "",
+        "seniority": "",
         "location": "",
         "source_type": "",
         "posted_date": "",
@@ -298,14 +317,20 @@ def get_digest(repository: JobRepository, query: dict[str, str | None]) -> dict[
     seen: set[tuple[str, str, str]] = set()
     company_counts: Counter[str] = Counter()
     jobs = []
+    exclusions = Counter()
     for job in candidate_jobs:
+        if (job.metadata.get("fit") or {}).get("hard_rejected"):
+            exclusions["personal_constraints"] += 1
+            continue
         key = _duplicate_key(job)
         company_key = normalize_whitespace(job.company).casefold()
         posted = _sort_timestamp(job.posted_date)
         # A newly discovered old posting is not a fresh opportunity.
         if posted and posted < (now - timedelta(days=30)).timestamp():
+            exclusions["older_publication"] += 1
             continue
         if key in seen or key in reviewed or company_counts[company_key] >= max_per_company:
+            exclusions["reviewed_or_duplicate"] += 1
             continue
         seen.add(key)
         company_counts[company_key] += 1
@@ -315,11 +340,28 @@ def get_digest(repository: JobRepository, query: dict[str, str | None]) -> dict[
     reason_counts = Counter(reason for job in jobs for reason in job.score_reasons)
     companies = Counter(job.company for job in jobs)
     source_counts = Counter(job.source_type for job in jobs)
+    diagnostics = None
+    if not jobs:
+        if candidate_jobs:
+            diagnostics = {"reason": "personal_constraints" if exclusions["personal_constraints"] == len(candidate_jobs) else "excluded_after_fit", "fit_candidates": len(candidate_jobs), "exclusions": dict(exclusions)}
+        else:
+            # This sample explains emptiness; it never replaces the ranked
+            # query or silently broadens the requested shortlist window.
+            sample = repository.list_jobs(eligible_only=False, only_new=(query.get("only_new", "true").lower() != "false"),
+                                          found_after=window_start.isoformat(), sort_by="newest", limit=1001)
+            limited = len(sample) > 1000
+            sample = sample[:1000]
+            geo = [job for job in sample if job.is_eligible and (query.get("confirmed_us_only", "true").lower() == "false" or job.us_location_confidence == "confirmed")]
+            fit = [job for job in geo if job.score >= min_score and not (job.metadata.get("fit") or {}).get("hard_rejected")]
+            reason = "no_discoveries" if not sample else "no_remote_us" if not geo else "below_fit" if not fit else "availability"
+            diagnostics = {"reason": reason, "postings_checked": len(sample), "sample_limited": limited,
+                           "remote_us_matches": len(geo), "fit_matches": len(fit)}
     return {
         "generated_at": now.isoformat(),
         "window_start": window_start.isoformat(),
         "hours": hours,
         "count": len(jobs),
+        "diagnostics": diagnostics,
         "items": [_job_summary(job) for job in jobs],
         "summary": {
             "top_companies": companies.most_common(10),

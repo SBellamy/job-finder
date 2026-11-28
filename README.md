@@ -28,7 +28,7 @@ PYTHONPATH=src python3 -m job_finder collect --sources config/sources.starter.js
 PYTHONPATH=src python3 -m job_finder serve
 ```
 
-The starter boards were checked against public ATS APIs on November 14, 2026. Hiring changes; the catalog records subsequent failures and source quality. Run `collect` again to refresh. Local collection and dashboard review should run sequentially because the JSON store is intended for one process at a time.
+The starter boards were checked against public ATS APIs on November 14, 2026. Hiring changes; the catalog records subsequent failures and source quality. Run `collect` again to refresh. Workable public flat location/telecommuting/publication fields are normalized alongside nested variants. Local collection and dashboard review should run sequentially because the JSON store is intended for one process at a time.
 
 To expand coverage through search while retaining catalog sources:
 
@@ -42,6 +42,7 @@ Supported ATS providers: Ashby, Greenhouse, Lever, SmartRecruiters and Workable.
 ## Daily review
 
 - **Shortlist:** newly found, unreviewed matches from the past 24 hours, 3 days or 7 days; at most two per company.
+- **Personal fit:** configure salary floor/target, role seniority and explicit remote-state restrictions privately. Unknown pay remains visible with a caveat; known-below-floor salaries are excluded from eligible recommendations.
 - **Fit and caveats:** prioritize AWS, Terraform, Ansible, CI/CD, Linux, automation, observability and release engineering. Show contract, Kubernetes-heavy and location uncertainty separately.
 - **Freshness:** default to employer postings seen within seven days, with older saved/applied history retained. Track missing/closed postings using guarded complete-board checks. Distinguish employer publication from discovery. Greenhouse edit timestamps are not presented as publication dates.
 - **Review:** save, dismiss with a reason, mark applied and keep notes. Read full descriptions on demand.

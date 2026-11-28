@@ -111,7 +111,8 @@ def main() -> int:
         sources = _load_sources(args.sources) if args.sources else []
         repository = LocalJsonRepository(jobs_path=args.jobs, runs_path=args.runs, sources_path=args.source_catalog)
         payload_store = LocalPayloadStore(base_path=args.raw)
-        run = collect_sources(sources, repository, payload_store, discovery_settings=discovery_settings)
+        from job_finder.config import load_search_profile
+        run = collect_sources(sources, repository, payload_store, discovery_settings=discovery_settings, search_profile=load_search_profile())
         print(json.dumps(run.to_item(), indent=2))
         return 0
     if args.command == "discover":

@@ -24,7 +24,13 @@ A GTM/business-systems title combined with Salesforce/ERP platform specializatio
 
 ## Unknowns and interpretation
 
-There is no configured salary floor, preferred seniority, state eligibility or work authorization rule. The system must not invent those constraints. A US country match does not establish eligibility in every state; read the posting for residency, timezone and authorization requirements.
+Personal salary, seniority and remote-state preferences are supplied privately; no personal thresholds are committed. Copy `config/search-profile.example.json` to the ignored `config/search-profile.local.json` for local collection, or set the sensitive Terraform `search_profile` variable for AWS. `JOB_SEARCH_PROFILE_JSON` takes precedence over the local file. An empty profile preserves the baseline behavior.
+
+A known annual USD salary ceiling below the configured floor is excluded from eligible recommendations, including when the score filter is lowered. A range overlapping the floor stays eligible; a preferred salary target only affects ranking. Missing pay, hourly rates and other currencies are left uncertain rather than guessed into annual USD. Equity and bonuses do not inflate base-salary ranges. Salary bounds and seniority are included in summaries and export.
+
+Preferred seniority applies to the role's title/experience evidence, not mentions of senior coworkers in a description. Personal bonuses cannot rescue an otherwise off-target role. Explicit positive residency restrictions are compared with configured remote states; a displayed office city alone is not a residency rule, and an incomplete state list cannot establish ineligibility. State-restricted remote work still needs residency confirmation. On-site and hybrid roles remain outside the remote target. Work authorization rules remain unset unless provided.
+
+Profile changes must be followed by collection or a guarded rescore of existing records. Rescoring must preserve first/last-seen timestamps, notes, review/application history and availability; it is not a new employer observation. The deployment's personal profile is not included in the public frontend configuration.
 
 The dashboard and shortlist default to confirmed US country evidence. Clearing “US confirmed” includes generic remote roles that need further verification. Raw eligibility remains a geography/workplace classification; a low ranking can still indicate poor role fit.
 
