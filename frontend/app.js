@@ -309,6 +309,17 @@ function getDismissReason(job) {
   return job.dismiss_reason || job.metadata?.dismiss_reason || "";
 }
 
+function positiveReasons(job, limit) {
+  const reasons = (job.score_reasons || []).filter((reason) => !CAUTION_RE.test(reason));
+  const priority = (reason) => reason.startsWith("responsibilities include ") ? 0
+    : /preferred seniority|salary meets target/.test(reason) ? 1 : 2;
+  return reasons.sort((a, b) => priority(a) - priority(b)).slice(0, limit);
+}
+
+function displayReason(reason) {
+  return reason.replace(/^responsibilities include /, "").replace(/^mentions /, "");
+}
+
 function renderDigest() {
   elements.digestJobs.replaceChildren();
   const digest = state.digest;
@@ -337,17 +348,32 @@ function renderDigest() {
   for (const job of digest.items) {
     const row = document.createElement("article");
     row.className = "shortlist-item";
+    const top = document.createElement("div");
+    top.className = "shortlist-top";
+    const company = document.createElement("p");
+    company.className = "shortlist-company";
+    company.textContent = job.company;
+    const fit = document.createElement("span");
+    fit.className = "shortlist-fit";
+    fit.textContent = `Fit ${job.score}`;
+    fit.title = "Fit score, not a percentage";
+    top.append(company, fit);
+    const heading = document.createElement("h3");
     const link = document.createElement("a");
     link.href = job.apply_url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = `${job.company} · ${job.title}`;
+    link.textContent = job.title;
+    heading.append(link);
+    const pay = document.createElement("p");
+    pay.className = "shortlist-pay";
+    pay.textContent = formatCompensation(job.compensation);
     const detail = document.createElement("p");
     detail.className = "muted";
-    detail.textContent = `Fit ${job.score} · ${job.location_text || "Location unclear"} · ${formatCompensation(job.compensation)} · ${formatJobDate(job.posted_date, "Posted")}`;
+    detail.textContent = `${job.location_text || "Location unclear"} · ${formatJobDate(job.posted_date, "Posted")}`;
     const reasons = document.createElement("p");
     reasons.className = "muted";
-    reasons.textContent = (job.score_reasons || []).filter((reason) => !CAUTION_RE.test(reason)).slice(0, 3).join(" · ");
+    reasons.textContent = positiveReasons(job, 3).map(displayReason).join(" · ");
     const save = document.createElement("button");
     save.type = "button";
     save.className = "ghost";
@@ -360,7 +386,7 @@ function renderDigest() {
     const cautions = document.createElement("div");
     cautions.className = "cautions";
     for (const reason of (job.score_reasons || []).filter((reason) => CAUTION_RE.test(reason))) cautions.append(makePill(reason));
-    row.append(link, detail, reasons, cautions, save);
+    row.append(top, heading, pay, detail, reasons, cautions, save);
     elements.digestJobs.append(row);
   }
 }
@@ -632,7 +658,7 @@ function renderJobs() {
     const article = cardFragment.querySelector(".job-card");
     article.dataset.status = job.status;
     cardFragment.querySelector(".company").textContent = job.company;
-    cardFragment.querySelector("h2").textContent = job.title;
+    cardFragment.querySelector("h3").textContent = job.title;
     cardFragment.querySelector(".score-pill").textContent = job.score;
     cardFragment.querySelector(".score-pill").title = "Fit score, not a percentage";
     const summaryDescription = job.description_excerpt || job.description_text || "";
@@ -648,10 +674,14 @@ function renderJobs() {
       formatJobDate(job.first_seen_at, "Found"),
       job.status,
       job.source_type,
-    ].forEach((text) => meta.append(makePill(text)));
+    ].forEach((text, index) => {
+      const pill = makePill(text);
+      if (index === 2) pill.className = "pay-pill";
+      meta.append(pill);
+    });
 
     const reasons = cardFragment.querySelector(".reasons");
-    (job.score_reasons || []).filter((reason) => !CAUTION_RE.test(reason)).slice(0, 5).forEach((reason) => reasons.append(makePill(reason)));
+    positiveReasons(job, 4).forEach((reason) => reasons.append(makePill(displayReason(reason))));
     const cautions = cardFragment.querySelector(".cautions");
     const concerns = (job.score_reasons || []).filter((reason) => CAUTION_RE.test(reason));
     if (job.us_location_confidence !== "confirmed" && !concerns.some((reason) => /US/i.test(reason))) concerns.unshift("US eligibility needs confirmation");

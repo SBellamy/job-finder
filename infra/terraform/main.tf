@@ -37,6 +37,11 @@ locals {
       content_type  = "application/javascript; charset=utf-8"
       cache_control = "no-cache, no-store, must-revalidate"
     }
+    "theme.js" = {
+      path          = "${path.module}/../../frontend/theme.js"
+      content_type  = "application/javascript; charset=utf-8"
+      cache_control = "no-cache, no-store, must-revalidate"
+    }
   }
   schedule_map = {
     for index, expression in var.collector_schedule_expressions :

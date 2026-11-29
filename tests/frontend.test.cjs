@@ -119,3 +119,45 @@ test('specialization caveats are not presented as positive fit evidence', () => 
   assert.equal(run(`CAUTION_RE.test('product-development specialization; limited infrastructure ownership evidence')`), true);
   assert.equal(run(`CAUTION_RE.test('responsibilities include production reliability')`), false);
 });
+
+
+test('operational responsibilities lead fit chips without hiding cautions', () => {
+  const { run } = dashboard();
+  const result = run(`positiveReasons({score_reasons:['remote US confirmed','mentions aws','mentions terraform','salary range below preferred target','responsibilities include production reliability','preferred seniority']}, 3)`);
+  assert.deepEqual(Array.from(result), ['responsibilities include production reliability','preferred seniority','remote US confirmed']);
+  assert.equal(run(`displayReason('responsibilities include production reliability')`), 'production reliability');
+});
+
+function themePage(saved, storageFails = false) {
+  const events = {}, attributes = {}, storage = new Map(saved ? [['job-finder-theme', saved]] : []);
+  const root = {dataset:{}};
+  const button = {textContent:'',setAttribute:(key,value)=>attributes[key]=value,addEventListener:(name,callback)=>events[name]=callback};
+  const context = vm.createContext({
+    document:{documentElement:root,addEventListener:(name,callback)=>events[name]=callback,querySelector:()=>button},
+    localStorage:{getItem:(key)=>{if(storageFails)throw Error('blocked');return storage.get(key)??null;},setItem:(key,value)=>{if(storageFails)throw Error('blocked');storage.set(key,value);}},
+  });
+  vm.runInContext(readFileSync(resolve(__dirname,'../frontend/theme.js'),'utf8'), context);
+  const initialTheme=root.dataset.theme;
+  events.DOMContentLoaded();
+  return {root,button,attributes,storage,initialTheme,click:()=>events.click()};
+}
+
+test('theme defaults dark before rendering and persists a light choice', () => {
+  const page = themePage();
+  assert.equal(page.initialTheme,'dark');
+  assert.equal(page.attributes['aria-label'],'Switch to light theme');
+  page.click();
+  assert.equal(page.root.dataset.theme,'light');
+  assert.equal(page.storage.get('job-finder-theme'),'light');
+  assert.equal(page.button.textContent,'Dark mode');
+  assert.equal(themePage(page.storage.get('job-finder-theme')).initialTheme,'light');
+});
+
+test('invalid or blocked theme storage retains a usable toggle', () => {
+  assert.equal(themePage('unexpected').initialTheme,'dark');
+  const page = themePage(null,true);
+  page.click();
+  assert.equal(page.root.dataset.theme,'light');
+  page.click();
+  assert.equal(page.root.dataset.theme,'dark');
+});
