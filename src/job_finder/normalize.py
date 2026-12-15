@@ -100,6 +100,59 @@ NON_US_HINTS = {
     "philippines",
     "pakistan",
     "south africa",
+    "ireland",
+    "portugal",
+    "italy",
+    "switzerland",
+    "austria",
+    "belgium",
+    "sweden",
+    "norway",
+    "denmark",
+    "finland",
+    "czech republic",
+    "czechia",
+    "romania",
+    "ukraine",
+    "serbia",
+    "greece",
+    "turkey",
+    "israel",
+    "egypt",
+    "nigeria",
+    "kenya",
+    "argentina",
+    "colombia",
+    "chile",
+    "peru",
+    "uruguay",
+    "costa rica",
+    "china",
+    "south korea",
+    "taiwan",
+    "hong kong",
+    "vietnam",
+    "indonesia",
+    "malaysia",
+    "thailand",
+    "united arab emirates",
+    "uae",
+}
+
+# The remainder of a "Remote - X" location that does not narrow it to another
+# country. Anything else (a foreign city or an unlisted country) is unknown,
+# not assumed US.
+GENERIC_REMOTE_SCOPES = {
+    "",
+    "anywhere",
+    "worldwide",
+    "global",
+    "distributed",
+    "flexible",
+    "home based",
+    "home-based",
+    "work from home",
+    "north america",
 }
 
 GENERIC_REMOTE_HINTS = {
@@ -226,7 +279,8 @@ def classify_us_location(location_text: str, remote_type: str) -> str:
     if remote_type == "remote":
         if lowered in GENERIC_REMOTE_HINTS:
             return "assumed"
-        if lowered.startswith("remote -") or lowered.startswith("remote,"):
+        scoped = re.match(r"remote\s*[-,–—]\s*(?P<scope>.*)$", lowered)
+        if scoped and scoped.group("scope").strip(" .()") in GENERIC_REMOTE_SCOPES:
             return "assumed"
     return "unknown"
 
