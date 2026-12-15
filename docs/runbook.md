@@ -1,29 +1,50 @@
 # Release and incident runbook
 
-## Release checklist
+## Release
 
-1. Start from the reviewed `main` revision and run the Python/frontend checks.
-2. Authenticate the deployment account and verify `aws sts get-caller-identity` against the account already recorded in Terraform state.
-3. From `infra/terraform`, validate and save a plan to a private temporary path. Inspect resource actions and drift before applying that exact plan.
-4. Verify that changed resources match the release. Stop on unexpected destroys, data-store replacement or account/region mismatch.
-5. Apply the saved plan. Retrieve the API and dashboard outputs. Invalidate CloudFront paths for changed static assets and configuration, then wait for invalidation completion.
-6. Seed desired boards through `POST /sources`. Trigger one bounded collection with an explicit source list and discovery disabled. Check the invocation payload and CloudWatch results; Lambda invocation HTTP status alone does not establish collector success.
-7. Check `/health`, `/health/freshness`, `/jobs`, `/digest`, `/sources` and `/jobs/export`. Verify browser CORS preflight permits `POST /sources` from the deployed dashboard origin.
-8. Verify review persistence without altering an existing review decision, and check the actual dashboard. Record the commit, Terraform summary and smoke-test evidence.
+Releases run from GitHub. [Deployment setup](deployment.md) explains the roles, private storage and state recovery.
+
+1. Merge the reviewed change to `main`, then start the **Deploy** workflow from `main`. It runs CI, plans, and posts a summary of resource addresses and actions.
+2. Read the full plan privately before approving. It contains private values, so do not paste it into GitHub. The run summary shows the path:
+
+   ```bash
+   export STATE_BUCKET="job-finder-tfstate-$(aws sts get-caller-identity --query Account --output text)-us-west-2"
+   aws s3 cp "s3://$STATE_BUCKET/plans/<run>-<attempt>/plan.txt" -
+   ```
+
+3. Stop on changes that do not belong to the release. Otherwise approve the `release` environment. The workflow applies that exact plan, clears the CloudFront cache if dashboard files changed, checks both Lambdas run the new package, and smoke-tests the API, CORS and dashboard. It refuses a plan made stale by another apply; run it again.
+4. If collection changed, trigger one bounded run with an explicit source list and discovery disabled. Check its payload and CloudWatch results; the Lambda invocation status alone does not establish collector success.
+5. Check review persistence without altering an existing decision, and look at the dashboard.
 
 Current resources use the `job-finder` name even if the product branding changes. Do not rename data stores as part of a branding release.
 
+### Changes applied by hand
+
+The workflow blocks changes to IAM, tables, buckets, CloudFront and other resources outside the deploy role. Apply those as an administrator from an up-to-date `main`, and stop on unexpected destroys or data-store replacement:
+
+```bash
+umask 077
+eval "$(aws configure export-credentials --format env)"
+private="$(mktemp -d)"
+aws s3 cp "s3://$STATE_BUCKET/job-finder/dev/terraform.tfvars" "$private/"
+cd infra/terraform
+terraform init -backend-config="bucket=$STATE_BUCKET"
+terraform plan -var-file="$private/terraform.tfvars" -out="$private/tfplan"
+terraform apply "$private/tfplan"
+rm -r "$private"
+```
+
 ## Rollback
 
-Before applying, record both Lambda revision identifiers, current `CodeSha256` values and the previous Git revision. Keep the prior source commit available.
+Revert the release commit on `main` through a pull request and run Deploy again. This rebuilds the earlier code with the current variables. Do not overwrite or delete job, source or application data, and do not use `terraform destroy` for rollback.
 
-For an application rollback, restore the previous reviewed source revision in an isolated checkout, preserving the same Terraform variable/state configuration, and inspect a new plan. Apply only the intended code/static-asset updates. Invalidate the affected CloudFront paths again. Do not overwrite or delete job/source/application data, and do not use `terraform destroy` for rollback.
+If a run fails during or after apply, read `apply.txt` beside its plan first. State records whatever was applied, so a new run continues from there.
 
-The current stack does not use Lambda aliases with immutable release artifacts, so rollback requires a rebuild/redeploy. Adding versioned artifacts and aliases belongs to R3; do not claim instant rollback until it exists.
+The stack does not use Lambda aliases with immutable release artifacts, so rollback requires a redeploy. Versioned artifacts and aliases belong to R3; do not claim instant rollback until they exist.
 
 ## Profile changes
 
-Keep personal settings in ignored local/deployment variables, not README or frontend config. Validate the profile, inspect the saved Terraform plan, then refresh or rescore recent stored candidates with conditional writes. A rescore must not change review fields, availability or observation timestamps. Verify known-below-floor exclusions before pagination/export, unknown-pay retention, preferred seniority and explicit residency restrictions. Check the currently deployed profile identifier against the refreshed records without logging its values.
+Keep personal settings in the private `terraform.tfvars` in the state bucket, not README or frontend config. Download it, edit it, upload it again (earlier versions are kept) and run a release, then refresh or rescore recent stored candidates with conditional writes. A rescore must not change review fields, availability or observation timestamps. Verify known-below-floor exclusions before pagination/export, unknown-pay retention, preferred seniority and explicit residency restrictions. Check the currently deployed profile identifier against the refreshed records without logging its values.
 
 ## Stale or empty feed
 

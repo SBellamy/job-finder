@@ -1,0 +1,203 @@
+name: Deploy
+
+# Logs here are public. Terraform output goes to the private state bucket, and
+# only resource addresses, actions and pass/fail results are printed.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-west-2
+  TERRAFORM_VERSION: "1.16.2"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  STATE_BUCKET: job-finder-tfstate-${{ secrets.AWS_ACCOUNT_ID }}-us-west-2
+
+jobs:
+  ci:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  plan:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release-plan
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      changed: ${{ steps.plan.outputs.changed }}
+      frontend_changed: ${{ steps.review.outputs.frontend_changed }}
+      plan_prefix: ${{ steps.save.outputs.prefix }}
+      checksums: ${{ steps.save.outputs.checksums }}
+
+    steps:
+      - name: Check out the release
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assume the plan role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/job-finder-dev-github-plan
+          role-session-name: plan-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Plan
+        id: plan
+        run: |
+          umask 077
+          prefix="plans/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          aws s3 cp --quiet "s3://$STATE_BUCKET/job-finder/dev/terraform.tfvars" "$RUNNER_TEMP/release.tfvars"
+          cd infra/terraform
+          terraform init -no-color -lockfile=readonly -backend-config="bucket=$STATE_BUCKET" > /dev/null
+          status=0
+          terraform plan -no-color -detailed-exitcode -lock-timeout=2m \
+            -var-file="$RUNNER_TEMP/release.tfvars" -out="$RUNNER_TEMP/release.tfplan" \
+            > "$RUNNER_TEMP/plan.txt" 2>&1 || status=$?
+          aws s3 cp --quiet "$RUNNER_TEMP/plan.txt" "s3://$STATE_BUCKET/$prefix/plan.txt"
+          case "$status" in
+            0) echo "changed=false" >> "$GITHUB_OUTPUT" ;;
+            2) echo "changed=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Plan failed. Read $prefix/plan.txt in the state bucket."; exit 1 ;;
+          esac
+
+      - name: Review the plan
+        id: review
+        run: |
+          set -o pipefail
+          terraform -chdir=infra/terraform show -json "$RUNNER_TEMP/release.tfplan" | python3 .github/scripts/plan_guard.py
+
+      - name: Save the plan and Lambda package privately
+        id: save
+        if: steps.plan.outputs.changed == 'true'
+        run: |
+          prefix="plans/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mv infra/terraform/build/job_finder_lambda.zip "$RUNNER_TEMP/job_finder_lambda.zip"
+          cd "$RUNNER_TEMP"
+          for file in release.tfplan job_finder_lambda.zip; do
+            aws s3 cp --quiet "$file" "s3://$STATE_BUCKET/$prefix/$file"
+          done
+          {
+            echo "prefix=$prefix"
+            echo "checksums<<END"
+            sha256sum release.tfplan job_finder_lambda.zip
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+          echo "Full plan for the approver: \`$prefix/plan.txt\` in the state bucket." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Check out the release
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assume the deploy role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/job-finder-dev-github-deploy
+          role-session-name: deploy-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Fetch the approved plan
+        env:
+          PLAN_PREFIX: ${{ needs.plan.outputs.plan_prefix }}
+          CHECKSUMS: ${{ needs.plan.outputs.checksums }}
+        run: |
+          umask 077
+          cd "$RUNNER_TEMP"
+          for file in release.tfplan job_finder_lambda.zip; do
+            aws s3 cp --quiet "s3://$STATE_BUCKET/$PLAN_PREFIX/$file" "$file"
+          done
+          sha256sum --check --strict <<< "$CHECKSUMS"
+          mkdir -p "$GITHUB_WORKSPACE/infra/terraform/build"
+          cp job_finder_lambda.zip "$GITHUB_WORKSPACE/infra/terraform/build/"
+
+      - name: Apply the approved plan
+        id: apply
+        env:
+          PLAN_PREFIX: ${{ needs.plan.outputs.plan_prefix }}
+        run: |
+          umask 077
+          cd infra/terraform
+          terraform init -no-color -lockfile=readonly -backend-config="bucket=$STATE_BUCKET" > /dev/null
+          status=0
+          terraform apply -no-color -lock-timeout=2m "$RUNNER_TEMP/release.tfplan" > "$RUNNER_TEMP/apply.txt" 2>&1 || status=$?
+          aws s3 cp --quiet "$RUNNER_TEMP/apply.txt" "s3://$STATE_BUCKET/$PLAN_PREFIX/apply.txt" \
+            || echo "::warning::Could not save the apply log."
+          # Terraform leaves this file only when it could not write the state.
+          if [ -f errored.tfstate ]; then
+            aws s3 cp --quiet errored.tfstate "s3://$STATE_BUCKET/$PLAN_PREFIX/errored.tfstate"
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Apply failed. Read $PLAN_PREFIX/apply.txt in the state bucket before retrying."
+            exit 1
+          fi
+          grep -E '^Apply complete!' "$RUNNER_TEMP/apply.txt"
+
+      # Also runs after a partial apply, which may have uploaded some files.
+      - name: Invalidate the dashboard cache
+        if: ${{ !cancelled() && steps.apply.outcome != 'skipped' && needs.plan.outputs.frontend_changed == 'true' }}
+        run: |
+          distribution="$(terraform -chdir=infra/terraform output -raw dashboard_distribution_id)"
+          echo "::add-mask::$distribution"
+          invalidation="$(aws cloudfront create-invalidation --distribution-id "$distribution" --paths '/*' \
+            --query Invalidation.Id --output text)"
+          aws cloudfront wait invalidation-completed --distribution-id "$distribution" --id "$invalidation"
+          echo "Invalidation complete."
+
+      - name: Check the deployed Lambda code
+        run: |
+          expected="$(openssl dgst -sha256 -binary "$RUNNER_TEMP/job_finder_lambda.zip" | base64)"
+          for name in api collector; do
+            actual="$(aws lambda get-function-configuration --function-name "job-finder-dev-$name" \
+              --query CodeSha256 --output text)"
+            [ "$actual" = "$expected" ] || { echo "::error::$name is not running this release."; exit 1; }
+            echo "$name runs this release."
+          done
+
+      - name: Smoke-test the API and dashboard
+        run: |
+          API_BASE_URL="$(terraform -chdir=infra/terraform output -raw api_base_url)"
+          DASHBOARD_URL="$(terraform -chdir=infra/terraform output -raw dashboard_url)"
+          for url in "$API_BASE_URL" "$DASHBOARD_URL"; do
+            echo "::add-mask::$url"
+            echo "::add-mask::${url#https://}"
+          done
+          export API_BASE_URL DASHBOARD_URL
+          python3 .github/scripts/smoke_test.py
+          echo "Released \`$GITHUB_SHA\`; smoke tests passed." >> "$GITHUB_STEP_SUMMARY"
