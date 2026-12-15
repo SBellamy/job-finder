@@ -190,7 +190,7 @@ data "aws_iam_policy_document" "read" {
 
   statement {
     sid       = "ReadBudget"
-    actions   = ["budgets:ViewBudget"]
+    actions   = ["budgets:ListTagsForResource", "budgets:ViewBudget"]
     resources = ["arn:aws:budgets::${local.account_id}:budget/${var.name_prefix}-monthly-budget"]
   }
 
