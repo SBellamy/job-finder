@@ -222,6 +222,11 @@ def collect_sources(
                 _log_event("collector_run_deadline", run_id=run.run_id,
                            deferred_sources=sum(1 for item in active_sources[index:] if item.enabled),
                            seconds_remaining=round(deadline - time.monotonic(), 1))
+                if run.pages_checked == 0:
+                    # Nothing was refreshed, so the run must not count as a
+                    # completed crawl in freshness checks or metrics.
+                    run.errors_count += 1
+                    run.errors.append("Run deadline reached before any board was checked")
                 break
             run.pages_checked += 1
             source_started = time.monotonic()

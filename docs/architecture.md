@@ -39,7 +39,7 @@ The shortlist uses a bounded first-seen window, country confirmation by default,
 ## Reliability
 
 - Conditional collector locking prevents overlapping Lambda collection runs; locks expire after the function's own deadline, so a timed-out run cannot overlap the next one.
-- Each run is recorded as `running` before collection starts. The collector stops starting new boards two minutes before the Lambda deadline; unvisited boards keep their last-checked time and are selected first next run.
+- Each run is recorded as `running` before collection starts. The collector stops starting new boards two minutes before the Lambda deadline; unvisited boards keep their last-checked time and are selected first next run. A run that reaches this limit before checking any board is recorded as `failed`.
 - Known boards can still collect when search discovery fails.
 - Followed/seeded boards stay scheduled through transient fetch failures; only an ATS 404/410 marks them dead. Discovered boards still age out after repeated failures. Rediscovery or following by URL never replaces a stored company name with the board slug, which keeps job `source_name` partitions stable for availability checks.
 - Structured run/source logs and metrics support troubleshooting.

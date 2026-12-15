@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from job_finder.api import create_source
+from job_finder.api import create_source, get_freshness
 from job_finder.collector import DEADLINE_MARGIN_SECONDS, build_job_record, collect_sources, resolve_sources
 from job_finder.models import DiscoverySettings, SourceConfig
 from job_finder.normalize import classify_us_location
@@ -170,6 +170,21 @@ class CollectorDeadlineTests(unittest.TestCase):
             self.assertEqual([item["run_status"] for item in runs], ["completed"])
             self.assertTrue(repo.acquire_collector_lock(lock_id="next", expires_at_epoch=int(time.time()) + 60))
             self.assertGreater(DEADLINE_MARGIN_SECONDS, 60)
+
+    def test_run_that_checks_no_boards_fails_and_does_not_refresh_freshness(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = repository(directory)
+            deadline = time.monotonic() + DEADLINE_MARGIN_SECONDS - 1
+            with patch("job_finder.collector.fetch_jobs") as fetch:
+                run = collect_sources([seeded()], repo, LocalPayloadStore(f"{directory}/raw"), deadline=deadline)
+
+            fetch.assert_not_called()
+            self.assertEqual(run.pages_checked, 0)
+            self.assertEqual(run.run_status, "failed")
+            self.assertEqual(run.errors_count, 1)
+            self.assertIsNone(repo.latest_crawl_run())
+            self.assertFalse(get_freshness(repo, {})["ok"])
+            self.assertTrue(repo.acquire_collector_lock(lock_id="next", expires_at_epoch=int(time.time()) + 60))
 
     def test_run_is_recorded_as_running_and_lock_outlives_the_function(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
