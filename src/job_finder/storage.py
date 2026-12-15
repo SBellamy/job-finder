@@ -456,7 +456,9 @@ class LocalJsonRepository(JobRepository):
         return None
 
     def record_crawl_run(self, run: CrawlRunRecord) -> None:
-        runs = self._read_json(self.runs_path)
+        # Same semantics as DynamoDB put_item: a run's final record replaces
+        # its initial "running" record.
+        runs = [item for item in self._read_json(self.runs_path) if item.get("run_id") != run.run_id]
         runs.append(run.to_item())
         self._write_json(self.runs_path, runs)
 

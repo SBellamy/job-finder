@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -123,11 +124,16 @@ def _raw_response(status_code: int, body: str, *, content_type: str, filename: s
     return {"statusCode": status_code, "headers": headers, "body": body}
 
 
-def collector_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def collector_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    deadline = None
+    remaining = getattr(context, "get_remaining_time_in_millis", None)
+    if callable(remaining):
+        deadline = time.monotonic() + remaining() / 1000
     repository, payload_store = _repository_and_payload_store()
     sources = load_sources_from_event(event)
     discovery_settings = load_discovery_settings(event)
-    run = collect_sources(sources, repository, payload_store, discovery_settings=discovery_settings, search_profile=load_search_profile())
+    run = collect_sources(sources, repository, payload_store, discovery_settings=discovery_settings,
+                          search_profile=load_search_profile(), deadline=deadline)
     _emit_crawl_metrics(run)
     return _response(200, {"run": run.to_item()})
 
