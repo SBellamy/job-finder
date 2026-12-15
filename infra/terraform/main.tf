@@ -354,7 +354,7 @@ resource "aws_lambda_function" "collector" {
   handler          = "job_finder.lambda_handlers.collector_handler"
   filename         = data.archive_file.lambda.output_path
   source_code_hash = data.archive_file.lambda.output_base64sha256
-  timeout          = 300
+  timeout          = 900
   memory_size      = 1024
   architectures    = ["arm64"]
 

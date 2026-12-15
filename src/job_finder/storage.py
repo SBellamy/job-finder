@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime
@@ -59,6 +60,36 @@ def _metadata_int(value: Any, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+# Only an explicit "board does not exist" response is permanent. Matching the
+# HTTP status rather than any "not found" text keeps a company or board name
+# from tripping it.
+PERMANENT_SOURCE_ERROR_RE = re.compile(r"\bHTTP Error (?:404|410)\b")
+
+
+def _source_failure_status(record: SourceCatalogRecord, error_message: str | None, disable_after_errors: int) -> str:
+    """Followed/seeded boards survive transient failures; discovered ones age out."""
+    if PERMANENT_SOURCE_ERROR_RE.search(error_message or ""):
+        return "dead"
+    if record.status != "manual" and record.error_count >= disable_after_errors:
+        return "dead"
+    return record.status
+
+
+def _merged_company(existing: str, source: SourceConfig) -> str:
+    """A discovered or URL-followed board only knows its slug; keep a real name."""
+    incoming = (source.company or "").strip()
+    if not incoming:
+        return existing
+    is_slug = incoming.casefold() == source.identifier.strip().casefold()
+    if is_slug and existing and existing.casefold() != incoming.casefold():
+        return existing
+    return incoming
+
+
+def _revived_status(record: SourceCatalogRecord) -> str:
+    return "manual" if record.metadata.get("seeded") or record.metadata.get("manual") else "candidate"
 
 
 def _source_initial_status(source: SourceConfig) -> str:
@@ -425,7 +456,9 @@ class LocalJsonRepository(JobRepository):
         return None
 
     def record_crawl_run(self, run: CrawlRunRecord) -> None:
-        runs = self._read_json(self.runs_path)
+        # Same semantics as DynamoDB put_item: a run's final record replaces
+        # its initial "running" record.
+        runs = [item for item in self._read_json(self.runs_path) if item.get("run_id") != run.run_id]
         runs.append(run.to_item())
         self._write_json(self.runs_path, runs)
 
@@ -468,7 +501,7 @@ class LocalJsonRepository(JobRepository):
             if item["source_id"] != source_id:
                 continue
             existing = SourceCatalogRecord.from_item(item)
-            existing.company = source.company or existing.company
+            existing.company = _merged_company(existing.company, source)
             existing.careers_url = source.careers_url or existing.careers_url
             existing.enabled = existing.enabled and source.enabled
             existing.last_seen_at = now
@@ -478,7 +511,7 @@ class LocalJsonRepository(JobRepository):
                 **({"company_tags": list(source.company_tags)} if source.company_tags else {}),
             }
             if existing.status == "dead":
-                existing.status = "candidate"
+                existing.status = _revived_status(existing)
                 existing.error_count = 0
                 existing.last_error_at = None
             if _source_initial_status(source) == "manual" and existing.status in {"candidate", "low_value", "dead"}:
@@ -600,9 +633,7 @@ class LocalJsonRepository(JobRepository):
                 record.last_jobs_found = 0
                 record.last_eligible_jobs = 0
                 record.last_high_score_jobs = 0
-                lowered = (error_message or "").lower()
-                if "404" in lowered or "not found" in lowered or record.error_count >= disable_after_errors:
-                    record.status = "dead"
+                record.status = _source_failure_status(record, error_message, disable_after_errors)
             items[index] = record.to_item()
             updated = True
             break
@@ -1109,7 +1140,7 @@ class DynamoJobRepository(JobRepository):
         now = utc_now_iso()
         if existing_item:
             record = SourceCatalogRecord.from_item(existing_item)
-            record.company = source.company or record.company
+            record.company = _merged_company(record.company, source)
             record.careers_url = source.careers_url or record.careers_url
             record.enabled = record.enabled and source.enabled
             record.last_seen_at = now
@@ -1119,7 +1150,7 @@ class DynamoJobRepository(JobRepository):
                 **({"company_tags": list(source.company_tags)} if source.company_tags else {}),
             }
             if record.status == "dead":
-                record.status = "candidate"
+                record.status = _revived_status(record)
                 record.error_count = 0
                 record.last_error_at = None
             if _source_initial_status(source) == "manual" and record.status in {"candidate", "low_value", "dead"}:
@@ -1237,9 +1268,7 @@ class DynamoJobRepository(JobRepository):
             record.last_jobs_found = 0
             record.last_eligible_jobs = 0
             record.last_high_score_jobs = 0
-            lowered = (error_message or "").lower()
-            if "404" in lowered or "not found" in lowered or record.error_count >= disable_after_errors:
-                record.status = "dead"
+            record.status = _source_failure_status(record, error_message, disable_after_errors)
         self.sources_table.put_item(Item=record.to_item())
 
 

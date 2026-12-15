@@ -21,6 +21,15 @@ from job_finder.storage import JobRepository, RawPayloadStore
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+# Stop starting new boards this long before the Lambda deadline so the run
+# record, source results and lock release always happen. A worst-case fetch is
+# three 20-second attempts plus backoff, and a large board's writes add more.
+DEADLINE_MARGIN_SECONDS = 120
+DEFAULT_LOCK_SECONDS = 900
+# Boards not successfully fetched within this window are about to fall out of
+# the default seven-day availability view.
+OVERDUE_SOURCE_DAYS = 5
+
 
 def _log_event(event: str, **payload: Any) -> None:
     logger.info(json.dumps({"event": event, **payload}, sort_keys=True, default=str))
@@ -144,7 +153,11 @@ def resolve_sources(
     selected = _dedupe_sources([record.to_source_config() for record in [*protected, *untested[:max(1, budget // 5)], *rechecks, *due, *untested]])
     selected = selected[:budget]
     identifiers = {stable_source_id(source.source_type, source.identifier) for source in selected}
+    overdue_before = datetime.now(UTC).timestamp() - OVERDUE_SOURCE_DAYS * 86400
+    overdue = [record for record in available if record.status in {"manual", "active"}
+               and sort_timestamp(record.last_success_at) < overdue_before]
     _log_event("collector_source_selection", catalog_count=len(catalog), selected_count=len(selected),
+               overdue_count=len(overdue), overdue_selected=sum(record.source_id in identifiers for record in overdue),
                protected_count=sum(record.source_id in identifiers for record in protected),
                untested_count=sum(record.source_id in identifiers for record in untested),
                low_value_rechecks=sum(record.source_id in identifiers for record in rechecks))
@@ -158,7 +171,9 @@ def collect_sources(
     *,
     discovery_settings: DiscoverySettings | None = None,
     search_profile: SearchProfile | None = None,
+    deadline: float | None = None,
 ) -> CrawlRunRecord:
+    """Collect boards; ``deadline`` is a ``time.monotonic()`` value for the hard stop."""
     settings = discovery_settings or DiscoverySettings()
     started_monotonic = time.monotonic()
     started_at = utc_now_iso()
@@ -168,7 +183,10 @@ def collect_sources(
         source="discovery" if not sources else "manual",
         run_status="running",
     )
-    lock_expires_at_epoch = int(datetime.now(UTC).timestamp()) + 900
+    # The lock must outlive the function, or a run killed at its timeout would
+    # let the next one overlap it.
+    lock_seconds = DEFAULT_LOCK_SECONDS if deadline is None else max(DEFAULT_LOCK_SECONDS, int(deadline - started_monotonic) + 120)
+    lock_expires_at_epoch = int(datetime.now(UTC).timestamp()) + lock_seconds
     if not repository.acquire_collector_lock(lock_id=run.run_id, expires_at_epoch=lock_expires_at_epoch):
         run.run_status = "skipped"
         run.finished_at = utc_now_iso()
@@ -178,6 +196,9 @@ def collect_sources(
         return run
 
     try:
+        # Record the attempt up front: a run that dies without reaching
+        # ``finally`` still leaves a visible "running" record.
+        repository.record_crawl_run(run)
         active_sources = resolve_sources(sources, settings, repository)
         feedback_jobs = repository.list_feedback_jobs(limit=1000)
         feedback_profile = build_feedback_profile(feedback_jobs)
@@ -192,9 +213,16 @@ def collect_sources(
             run.errors_count += 1
             run.errors.append("No ATS sources available for collection")
         successful_sources = 0
-        for source in active_sources:
+        for index, source in enumerate(active_sources):
             if not source.enabled:
                 continue
+            if deadline is not None and time.monotonic() >= deadline - DEADLINE_MARGIN_SECONDS:
+                # Unvisited boards keep their old last_checked_at, so rotation
+                # selects them first next run. This is not a source error.
+                _log_event("collector_run_deadline", run_id=run.run_id,
+                           deferred_sources=sum(1 for item in active_sources[index:] if item.enabled),
+                           seconds_remaining=round(deadline - time.monotonic(), 1))
+                break
             run.pages_checked += 1
             source_started = time.monotonic()
             source_id = f"{source.source_type}:{source.identifier}"

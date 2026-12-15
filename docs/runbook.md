@@ -29,6 +29,7 @@ Keep personal settings in ignored local/deployment variables, not README or fron
 
 - Read the shortlist diagnostics before changing thresholds: no discoveries, no remote/US matches, fit rejection and later deduplication/publication exclusions are different outcomes. Diagnostics are a capped sample and do not invent older picks.
 - Check the latest completed run and each source's last successful fetch. A recent attempted run can still have failed every source.
+- Check `collector_source_selection` logs for `overdue_count`: active/manual boards without a successful fetch in five days. Their open jobs are about to leave the seven-day view, so a rising count means the schedule or run budget is too small for the catalog. `collector_run_deadline` events show runs that stopped early to finish cleanly. A `running` crawl record older than the lock window marks a run that died without finishing.
 - Compare scheduler activity with the collector log group, error metrics and source catalog. Confirm the scheduler points to the intended function.
 - Run a bounded explicit-source collection to distinguish discovery failures from ATS/provider failures.
 - Inspect country-confirmation, minimum score, review status and time-window filters before interpreting an empty shortlist as missing data. The default availability view requires an employer observation within seven days and excludes missing/closed postings. Saved/applied history bypasses that selection. See [availability rules](availability.md).
