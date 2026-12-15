@@ -73,7 +73,7 @@ The November 14, 2026 pre-release probe found `/jobs?limit=3&eligible_only=true`
 
 **Suggested effort:** one focused week, followed by ongoing measurement.
 
-- Remote Terraform state with locking, encryption and a tested recovery procedure. **Prepared:** configuration and [migration plan](deployment.md) are written; the migration and a recovery drill are still to be run.
+- Remote Terraform state with locking, encryption and a tested recovery procedure. **Done December 14, 2026:** state moved to S3 and a version-restore drill passed; see [deployment setup](deployment.md).
 - GitHub Actions deployment using OIDC, constrained AWS roles and a protected release environment. Plan and approval precede apply; deploy an identifiable artifact. **Prepared:** the workflow and roles are written; they have not run yet.
 - Separate app release from schema/backfill changes. Record a versioned artifact and test rollback without deleting job or application data.
 - Add API latency/error and collector-yield dashboards, actionable alarms and a brief incident runbook. Include alert delivery, not only alarm resources.

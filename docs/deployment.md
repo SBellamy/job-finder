@@ -47,15 +47,15 @@ terraform -chdir=infra/bootstrap init -backend-config="bucket=$STATE_BUCKET"
 terraform -chdir=infra/bootstrap apply -var "dashboard_distribution_id=$distribution"
 ```
 
-**3. Move the variables and state.**
+**3. Copy the variables and state.** Upload the state file as it is. `terraform init -migrate-state` copies the resources but gives the state a new lineage, and Terraform would then treat the backup as a different state.
 
 ```bash
-aws s3 cp "$LIVE/terraform.tfvars" "s3://$STATE_BUCKET/job-finder/dev/terraform.tfvars"
-cp "$LIVE/terraform.tfstate" infra/terraform/
-terraform -chdir=infra/terraform init -migrate-state -backend-config="bucket=$STATE_BUCKET"
+aws s3 cp "$BACKUP/terraform.tfvars" "s3://$STATE_BUCKET/job-finder/dev/terraform.tfvars"
+aws s3 cp "$BACKUP/terraform.tfstate" "s3://$STATE_BUCKET/job-finder/dev/terraform.tfstate"
+terraform -chdir=infra/terraform init -backend-config="bucket=$STATE_BUCKET"
 ```
 
-**4. Verify.** The resource lists must match, and the serial and lineage must equal the backup's. The plan should show only the two Lambda `source_code_hash` updates (the package now has fixed file modes) and the new output. Stop on anything else.
+**4. Verify.** The resource lists, serial and lineage must match the backup. The plan should show only the two Lambda `source_code_hash` updates (the package now has fixed file modes) and the new output. Stop on anything else.
 
 ```bash
 terraform -chdir=infra/terraform state list | diff - "$BACKUP/resources.txt"
@@ -67,7 +67,7 @@ terraform -chdir=infra/terraform plan -var-file="$BACKUP/terraform.tfvars"
 **5. Retire the local state.** An old checkout with no state would plan to create everything again. This placeholder makes Terraform stop instead.
 
 ```bash
-rm "$LIVE"/terraform.tfstate.backup "$LIVE"/terraform.tfvars infra/terraform/terraform.tfstate*
+rm "$LIVE"/terraform.tfstate.backup "$LIVE"/terraform.tfvars
 echo "State moved to S3; see docs/deployment.md" > "$LIVE/terraform.tfstate"
 ```
 
@@ -93,6 +93,8 @@ Also require pull requests and the `validate` check on `main`. Code on `main` ru
 **Backing out.** Until the first apply after step 3, the S3 state is only a copy: put the backup files back in `LIVE` and leave the pull request unmerged. After an apply the backup is stale; use the recovery steps below instead.
 
 ## State recovery
+
+Restoring an earlier state version was rehearsed on December 14, 2026, during the migration.
 
 Start every recovery by confirming that no Deploy run or local apply is active, and finish it with a plan that shows no unexpected changes.
 
