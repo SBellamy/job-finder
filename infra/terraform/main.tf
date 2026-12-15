@@ -50,10 +50,12 @@ locals {
 }
 
 data "archive_file" "lambda" {
-  type        = "zip"
-  source_dir  = "${path.module}/../../src"
-  excludes    = ["**/__pycache__/**", "**/*.pyc"]
-  output_path = "${path.module}/build/job_finder_lambda.zip"
+  type       = "zip"
+  source_dir = "${path.module}/../../src"
+  excludes   = ["**/__pycache__/**", "**/*.pyc"]
+  # A fixed mode keeps the hash identical across machines with different umasks.
+  output_file_mode = "0644"
+  output_path      = "${path.module}/build/job_finder_lambda.zip"
 }
 
 data "aws_caller_identity" "current" {}

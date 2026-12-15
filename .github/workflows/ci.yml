@@ -3,6 +3,10 @@ name: CI
 on:
   pull_request:
   push:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   validate:
@@ -37,9 +41,12 @@ jobs:
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: "1.11.4"
+          terraform_version: "1.16.2"
 
       - name: Validate Terraform
         run: |
-          terraform -chdir=infra/terraform init -backend=false
-          terraform -chdir=infra/terraform validate
+          terraform fmt -check -recursive infra
+          for root in infra/terraform infra/bootstrap; do
+            terraform -chdir="$root" init -backend=false -lockfile=readonly
+            terraform -chdir="$root" validate
+          done

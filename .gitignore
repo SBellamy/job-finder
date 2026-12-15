@@ -11,6 +11,8 @@ terraform.tfstate.*
 *.auto.tfvars
 !*.example
 *.tfplan
+errored.tfstate
+backend_override.tf
 tfplan
 build/
 dist/

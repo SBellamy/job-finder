@@ -82,12 +82,16 @@ The API is a personal deployment without user authentication. See the [read-path
 
 ## Deploy and verify
 
+This deployment is released by the **Deploy** GitHub workflow: plan, approval, apply, smoke test. See the [runbook](docs/runbook.md) to release and [deployment setup](docs/deployment.md) for state and roles.
+
+To try the stack in your own account with local state:
+
 ```bash
 cd infra/terraform
 cp terraform.tfvars.example terraform.tfvars
 # Set region, allowed_origin, collection settings and an optional budget email.
+printf 'terraform {\n  backend "local" {}\n}\n' > backend_override.tf
 terraform init
-terraform validate
 terraform plan
 terraform apply
 ```

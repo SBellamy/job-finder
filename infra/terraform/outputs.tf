@@ -28,3 +28,7 @@ output "raw_payload_bucket_name" {
   value       = aws_s3_bucket.raw_payloads.bucket
 }
 
+output "dashboard_distribution_id" {
+  description = "CloudFront distribution to invalidate after a dashboard release."
+  value       = aws_cloudfront_distribution.dashboard.id
+}
