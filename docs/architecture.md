@@ -43,7 +43,8 @@ The shortlist uses a bounded first-seen window, country confirmation by default,
 - Known boards can still collect when search discovery fails.
 - Followed/seeded boards stay scheduled through transient fetch failures; only an ATS 404/410 marks them dead. Discovered boards still age out after repeated failures. Rediscovery or following by URL never replaces a stored company name with the board slug, which keeps job `source_name` partitions stable for availability checks.
 - Structured run/source logs and metrics support troubleshooting.
-- A freshness endpoint and alarm track completed collection rather than only Lambda invocation success.
+- Each finished run records boards selected, succeeded, failed, deferred (not reached before the deadline) and empty (answered with zero postings), plus a `health` value: `healthy` (no failures), `partial` (some failures, at least half of attempted boards succeeded), `degraded` (more than half failed), `empty` (boards answered but no postings came back at all, usually a provider or parser break) or `failed` (no board succeeded). Skipped and running records have no health. Runs recorded before these counts existed keep their old meaning: completed runs count as healthy or partial.
+- Freshness counts only `healthy` and `partial` runs. `GET /health/freshness` reports the latest such run, the latest finished attempt of any health and a per-board summary (followed/active boards fetched within the window, overdue past five days, currently failing). The `SuccessfulCrawls` metric is emitted only for those runs and drives the 24-hour freshness alarm, so an all-failed, mostly failed or empty crawl cannot keep it green. `SourcesSucceeded`, `SourcesFailed` and `JobsFound` are emitted for every run.
 - Retry/backoff handles transient ATS failures.
 - Browser requests ignore obsolete responses; one failing insight panel does not blank the others.
 

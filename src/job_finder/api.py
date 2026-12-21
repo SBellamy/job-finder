@@ -14,6 +14,7 @@ from job_finder.storage import JobRepository
 from job_finder.storage import _sort_timestamp, source_quality_score
 from job_finder.normalize import normalize_whitespace
 from job_finder.discovery import ATS_DISCOVERY_CONFIG, extract_source_from_url
+from job_finder.collector import OVERDUE_SOURCE_DAYS
 
 
 VALID_STATUSES = {"new", "saved", "dismissed", "applied"}
@@ -245,37 +246,54 @@ def _job_export_row_placeholder() -> dict[str, str]:
     }
 
 
+def _source_freshness(repository: JobRepository, max_age_hours: int) -> dict[str, int]:
+    """Per-board freshness for followed and active boards (blocked excluded)."""
+    now = datetime.now(UTC).timestamp()
+    records = [record for record in repository.list_source_records(enabled_only=True, statuses=("manual", "active"), limit=None)
+               if not record.metadata.get("blocked")]
+    return {
+        "tracked": len(records),
+        "fresh": sum(now - _sort_timestamp(record.last_success_at) <= max_age_hours * 3600 for record in records),
+        "overdue": sum(now - _sort_timestamp(record.last_success_at) > OVERDUE_SOURCE_DAYS * 86400 for record in records),
+        "failing": sum(record.error_count > 0 for record in records),
+        "overdue_days": OVERDUE_SOURCE_DAYS,
+    }
+
+
 def get_freshness(repository: JobRepository, query: dict[str, str | None]) -> dict[str, Any]:
+    """Freshness is the age of the latest *successful* run (healthy or partial).
+
+    ``latest_attempt`` is the latest finished run of any health, so a recent
+    degraded, empty or failed run is visible even while an older successful
+    run still keeps ``ok`` true. ``sources`` summarizes each board's last
+    successful fetch.
+    """
     max_age_hours = max(1, int(query.get("max_age_hours") or "24"))
     latest_run = repository.latest_crawl_run()
+    latest_attempt = repository.latest_crawl_run(successful_only=False)
+    payload: dict[str, Any] = {
+        "ok": False,
+        "max_age_hours": max_age_hours,
+        "latest_run": latest_run.to_item() if latest_run else None,
+        "latest_attempt": latest_attempt.to_item() if latest_attempt else None,
+        "age_seconds": None,
+        "sources": _source_freshness(repository, max_age_hours),
+    }
     if latest_run is None:
-        return {
-            "ok": False,
-            "max_age_hours": max_age_hours,
-            "latest_run": None,
-            "age_seconds": None,
-            "error": "No completed crawl runs found",
-        }
+        payload["error"] = "No successful crawl runs found"
+        return payload
 
     finished_at = _parse_iso_datetime(latest_run.finished_at)
     if finished_at is None:
-        return {
-            "ok": False,
-            "max_age_hours": max_age_hours,
-            "latest_run": latest_run.to_item(),
-            "age_seconds": None,
-            "error": "Latest crawl run has an invalid finished_at timestamp",
-        }
+        payload["error"] = "Latest crawl run has an invalid finished_at timestamp"
+        return payload
     if finished_at.tzinfo is None:
         finished_at = finished_at.replace(tzinfo=UTC)
 
     age_seconds = int((datetime.now(UTC) - finished_at).total_seconds())
-    return {
-        "ok": age_seconds <= max_age_hours * 3600,
-        "max_age_hours": max_age_hours,
-        "latest_run": latest_run.to_item(),
-        "age_seconds": age_seconds,
-    }
+    payload["ok"] = age_seconds <= max_age_hours * 3600
+    payload["age_seconds"] = age_seconds
+    return payload
 
 
 def update_job(repository: JobRepository, job_id: str, payload: dict[str, Any]) -> dict[str, Any]:

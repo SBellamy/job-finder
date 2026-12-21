@@ -60,11 +60,13 @@
               <div class="insight-head"><h2>Collection health</h2><span class="status-dot" aria-hidden="true"></span></div>
               <p id="freshnessStatus" class="freshness-status">Checking...</p>
               <div class="freshness-grid">
-                <div class="last-run"><span class="label">Last crawl</span><strong id="freshnessLastRun">Unavailable</strong></div>
+                <div class="last-run"><span class="label">Last successful crawl</span><strong id="freshnessLastRun">Unavailable</strong></div>
                 <div><span class="label">Inserted</span><strong id="freshnessInserted">0</strong></div>
                 <div><span class="label">Updated</span><strong id="freshnessUpdated">0</strong></div>
               </div>
               <p class="freshness-detail muted" id="freshnessDetail">Waiting for crawl status.</p>
+              <p class="freshness-attempt status-bad" id="freshnessAttempt" hidden></p>
+              <p class="freshness-detail muted" id="freshnessSources" hidden></p>
             </article>
             <details class="insight-panel source-panel" id="sources">
               <summary><span>Employer sources<small>Follow boards & manage coverage</small></span></summary>

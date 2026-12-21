@@ -309,9 +309,9 @@ resource "aws_cloudwatch_log_group" "api" {
 
 resource "aws_cloudwatch_metric_alarm" "collector_freshness" {
   alarm_name          = "${local.name_prefix}-collector-freshness"
-  alarm_description   = "No completed collector crawl has emitted in the last 24 hours."
+  alarm_description   = "No successful collector crawl (healthy or partial: at least half the attempted boards succeeded and jobs were found) in the last 24 hours."
   namespace           = "JobFinder"
-  metric_name         = "CompletedCrawls"
+  metric_name         = "SuccessfulCrawls"
   comparison_operator = "LessThanThreshold"
   threshold           = 1
   evaluation_periods  = 1

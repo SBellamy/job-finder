@@ -123,18 +123,68 @@ class CrawlRunRecord:
     errors_count: int = 0
     errors: list[str] = field(default_factory=list)
     run_status: str = "completed"
+    # Board-level outcome. ``pages_checked`` counts attempted boards
+    # (succeeded + failed); deferred boards were selected but not attempted
+    # before the deadline. Empty boards succeeded with zero postings.
+    sources_selected: int = 0
+    sources_succeeded: int = 0
+    sources_failed: int = 0
+    sources_deferred: int = 0
+    sources_empty: int = 0
+    # One of RUN_HEALTH_STATES for a finished run; empty while running or
+    # when the run was skipped.
+    health: str = ""
+
+    @property
+    def is_successful(self) -> bool:
+        """Whether this run refreshed enough data to count for freshness."""
+        return bool(self.finished_at) and self.health in SUCCESSFUL_RUN_HEALTH
 
     def to_item(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_item(cls, item: dict[str, Any]) -> "CrawlRunRecord":
-        payload = dict(item)
-        for key in ("pages_checked", "jobs_found", "jobs_inserted", "jobs_updated", "errors_count"):
+        payload = {key: value for key, value in dict(item).items() if key in CRAWL_RUN_FIELDS}
+        for key in ("pages_checked", "jobs_found", "jobs_inserted", "jobs_updated", "errors_count",
+                    "sources_selected", "sources_succeeded", "sources_failed", "sources_deferred", "sources_empty"):
             payload[key] = int(payload.get(key, 0) or 0)
         payload["errors"] = list(payload.get("errors") or [])
         payload["run_status"] = str(payload.get("run_status") or "completed")
+        if not payload.get("health") and payload.get("finished_at"):
+            # Runs recorded before board-level counts existed keep the meaning
+            # their status had then: any completed run counted as fresh.
+            payload["health"] = LEGACY_RUN_HEALTH.get(payload["run_status"], "")
+        payload["health"] = str(payload.get("health") or "")
         return cls(**payload)
+
+
+RUN_HEALTH_STATES = ("healthy", "partial", "degraded", "empty", "failed")
+SUCCESSFUL_RUN_HEALTH = frozenset({"healthy", "partial"})
+LEGACY_RUN_HEALTH = {"completed": "healthy", "completed_with_errors": "partial", "failed": "failed"}
+CRAWL_RUN_FIELDS = frozenset(CrawlRunRecord.__dataclass_fields__)
+
+
+def classify_run_health(run: CrawlRunRecord) -> str:
+    """Classify a finished run by what it actually refreshed.
+
+    Freshness only counts healthy and partial runs. A run where most attempted
+    boards failed, or where every board answered with zero postings (usually a
+    provider or parser break rather than an empty market), is recorded but does
+    not keep freshness green.
+    """
+    if run.run_status in {"running", "skipped"}:
+        return ""
+    if run.run_status == "failed" or run.sources_succeeded == 0:
+        return "failed"
+    if run.jobs_found == 0:
+        return "empty"
+    attempted = run.sources_succeeded + run.sources_failed
+    if run.sources_failed * 2 > attempted:
+        return "degraded"
+    if run.sources_failed:
+        return "partial"
+    return "healthy"
 
 
 @dataclass(slots=True)

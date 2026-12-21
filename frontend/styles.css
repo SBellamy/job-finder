@@ -101,6 +101,7 @@ h2 { margin: 0; font-weight: 550; font-size: 22px; letter-spacing: -.035em; }
 .freshness-grid strong { font-size: 22px; font-weight: 550; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 .freshness-grid .last-run strong { font-size: 13px; letter-spacing: 0; }
 .freshness-detail { margin: 15px 0 0; font-size: 11px; line-height: 1.7; }
+.freshness-attempt { margin: 10px 0 0; font-size: 11px; line-height: 1.6; }
 .status-bad { color: var(--danger) !important; }
 summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; font-size: 13px; }
 summary::-webkit-details-marker { display: none; }

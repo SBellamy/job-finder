@@ -10,6 +10,7 @@ function dashboard() {
   const create = () => ({
     value: '', checked: false, hidden: false, disabled: false, textContent: '', type: 'select-one',
     innerHTML: '', append() {}, replaceChildren() {}, querySelector() { return { disabled: false }; },
+    classList: { toggle() {}, add() {}, remove() {} },
   });
   const context = vm.createContext({
     URL, Date, Map, Set, Number, Object, String, Math, console, setTimeout, clearTimeout,
@@ -21,7 +22,7 @@ function dashboard() {
   });
   const source = readFileSync(resolve(__dirname, '../frontend/app.js'), 'utf8').replace(/\ninit\(\)\.catch\([\s\S]*$/, '');
   vm.runInContext(source, context);
-  vm.runInContext(`state.apiBaseUrl = 'http://localhost:3000'; renderJobs = () => {}; renderDigest = () => {}; renderSourceQuality = () => {}; renderFreshness = () => {};`, context);
+  vm.runInContext(`state.apiBaseUrl = 'http://localhost:3000'; realRenderFreshness = renderFreshness; renderJobs = () => {}; renderDigest = () => {}; renderSourceQuality = () => {}; renderFreshness = () => {};`, context);
   return { context, elements, run: (code) => vm.runInContext(code, context) };
 }
 
@@ -160,4 +161,41 @@ test('invalid or blocked theme storage retains a usable toggle', () => {
   assert.equal(page.root.dataset.theme,'light');
   page.click();
   assert.equal(page.root.dataset.theme,'dark');
+});
+
+test('collection health shows a newer degraded run even while an older run keeps the feed fresh', () => {
+  const { run, elements } = dashboard();
+  run(`state.freshness = {
+    ok: true, max_age_hours: 24, age_seconds: 7200,
+    latest_run: {run_id: 'good', health: 'healthy', sources_succeeded: 5, sources_failed: 0, jobs_found: 20, finished_at: new Date().toISOString()},
+    latest_attempt: {run_id: 'bad', health: 'degraded', sources_succeeded: 1, sources_failed: 4, jobs_found: 2, finished_at: new Date().toISOString()},
+    sources: {tracked: 10, fresh: 6, overdue: 2, failing: 3, overdue_days: 5},
+  }; realRenderFreshness();`);
+  assert.equal(elements.get('#freshnessStatus').textContent, 'Fresh');
+  assert.match(elements.get('#freshnessDetail').textContent, /^Healthy • 5\/5 boards ok • 20 found/);
+  assert.equal(elements.get('#freshnessAttempt').hidden, false);
+  assert.match(elements.get('#freshnessAttempt').textContent, /Degraded • 1\/5 boards ok • 2 found/);
+  assert.equal(elements.get('#freshnessSources').textContent, '6/10 boards fetched in 24h • 2 overdue (5d+) • 3 failing');
+});
+
+test('collection health hides the attempt warning when the latest run is the successful one', () => {
+  const { run, elements } = dashboard();
+  run(`state.freshness = {
+    ok: true, max_age_hours: 24, age_seconds: 60,
+    latest_run: {run_id: 'same', health: 'partial', sources_succeeded: 3, sources_failed: 1, sources_deferred: 2, jobs_found: 9, finished_at: new Date().toISOString()},
+    latest_attempt: {run_id: 'same', health: 'partial'},
+    sources: {tracked: 0},
+  }; realRenderFreshness();`);
+  assert.equal(elements.get('#freshnessAttempt').hidden, true);
+  assert.equal(elements.get('#freshnessSources').hidden, true);
+  assert.match(elements.get('#freshnessDetail').textContent, /^Partial • 3\/4 boards ok, 2 deferred • 9 found/);
+});
+
+test('collection health with no successful run still reports the failed attempt', () => {
+  const { run, elements } = dashboard();
+  run(`state.freshness = {ok: false, max_age_hours: 24, latest_run: null, error: 'No successful crawl runs found',
+    latest_attempt: {run_id: 'x', health: 'failed', sources_succeeded: 0, sources_failed: 3, jobs_found: 0, finished_at: new Date().toISOString()}}; realRenderFreshness();`);
+  assert.equal(elements.get('#freshnessStatus').textContent, 'Unavailable');
+  assert.equal(elements.get('#freshnessLastRun').textContent, 'No successful crawl');
+  assert.match(elements.get('#freshnessAttempt').textContent, /Failed • 0\/3 boards ok/);
 });
