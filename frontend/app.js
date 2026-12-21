@@ -46,6 +46,8 @@ const elements = {
   freshnessInserted: document.querySelector("#freshnessInserted"),
   freshnessUpdated: document.querySelector("#freshnessUpdated"),
   freshnessDetail: document.querySelector("#freshnessDetail"),
+  freshnessAttempt: document.querySelector("#freshnessAttempt"),
+  freshnessSources: document.querySelector("#freshnessSources"),
   jobsGrid: document.querySelector("#jobsGrid"),
   template: document.querySelector("#jobCardTemplate"),
 };
@@ -463,25 +465,59 @@ function formatRelativeAge(seconds) {
   return `${Math.round(hours / 24)}d ago`;
 }
 
+const RUN_HEALTH_LABELS = { healthy: "Healthy", partial: "Partial", degraded: "Degraded", empty: "Empty", failed: "Failed" };
+
+function describeRunBoards(run) {
+  const attempted = (run.sources_succeeded || 0) + (run.sources_failed || 0);
+  if (!attempted) {
+    // Runs recorded before board-level counts existed.
+    return `${run.pages_checked || 0} sources`;
+  }
+  const deferred = run.sources_deferred ? `, ${run.sources_deferred} deferred` : "";
+  return `${run.sources_succeeded}/${attempted} boards ok${deferred}`;
+}
+
+function describeRun(run) {
+  const label = RUN_HEALTH_LABELS[run.health] || run.run_status || "completed";
+  return `${label} • ${describeRunBoards(run)} • ${run.jobs_found || 0} found`;
+}
+
 function renderFreshness() {
   const freshness = state.freshness;
   elements.freshnessStatus.classList.toggle("status-bad", !freshness?.ok);
-  if (!freshness?.latest_run) {
+
+  // A newer run that did not count (degraded, empty or failed) stays visible
+  // even while an older successful run keeps the feed fresh.
+  const latestRun = freshness?.latest_run;
+  const attempt = freshness?.latest_attempt;
+  const attemptFailed = attempt && attempt.run_id !== latestRun?.run_id && !["healthy", "partial"].includes(attempt.health);
+  elements.freshnessAttempt.hidden = !attemptFailed;
+  if (attemptFailed) {
+    const attemptAge = (Date.now() - new Date(attempt.finished_at || attempt.started_at).getTime()) / 1000;
+    elements.freshnessAttempt.textContent = `Latest run ${formatRelativeAge(Math.max(0, attemptAge))}: ${describeRun(attempt)}`;
+  }
+
+  const sources = freshness?.sources;
+  elements.freshnessSources.hidden = !sources?.tracked;
+  if (sources?.tracked) {
+    elements.freshnessSources.textContent = `${sources.fresh}/${sources.tracked} boards fetched in ${freshness.max_age_hours}h • ${sources.overdue} overdue (${sources.overdue_days}d+) • ${sources.failing} failing`;
+  }
+
+  if (!latestRun) {
     elements.freshnessStatus.textContent = "Unavailable";
-    elements.freshnessLastRun.textContent = "No completed crawl";
+    elements.freshnessLastRun.textContent = "No successful crawl";
     elements.freshnessInserted.textContent = "0";
     elements.freshnessUpdated.textContent = "0";
     elements.freshnessDetail.textContent = freshness?.error || "No crawl status available.";
     return;
   }
 
-  const latestRun = freshness.latest_run;
   const lastRunDate = new Date(latestRun.finished_at || latestRun.started_at);
   elements.freshnessStatus.textContent = freshness.ok ? "Fresh" : "Stale";
   elements.freshnessLastRun.textContent = formatRelativeAge(freshness.age_seconds);
   elements.freshnessInserted.textContent = String(latestRun.jobs_inserted || 0);
   elements.freshnessUpdated.textContent = String(latestRun.jobs_updated || 0);
-  elements.freshnessDetail.textContent = `${latestRun.run_status || "completed"} • ${latestRun.jobs_found || 0} found • ${latestRun.pages_checked || 0} sources • ${lastRunDate.toLocaleString()}`;
+  elements.freshnessDetail.textContent = `${describeRun(latestRun)} • ${lastRunDate.toLocaleString()}`;
 }
 
 async function fetchInsights() {

@@ -65,11 +65,17 @@ def _emit_crawl_metrics(run: CrawlRunRecord) -> None:
                 "Value": run.jobs_inserted,
                 "Unit": "Count",
             },
+            {"MetricName": "JobsFound", "Value": run.jobs_found, "Unit": "Count"},
+            {"MetricName": "SourcesSucceeded", "Value": run.sources_succeeded, "Unit": "Count"},
+            {"MetricName": "SourcesFailed", "Value": run.sources_failed, "Unit": "Count"},
         ]
-        if run.run_status in {"completed", "completed_with_errors"}:
+        if run.is_successful:
+            # The freshness alarm reads this: only healthy or partial runs
+            # count, so a run where most boards failed or every board came back
+            # empty cannot keep it green.
             metric_data.append(
                 {
-                    "MetricName": "CompletedCrawls",
+                    "MetricName": "SuccessfulCrawls",
                     "Value": 1,
                     "Unit": "Count",
                 }

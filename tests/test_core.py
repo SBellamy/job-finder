@@ -1305,7 +1305,7 @@ class LambdaHandlerTests(unittest.TestCase):
         self.assertEqual(response["statusCode"], 500)
         self.assertEqual(json.loads(response["body"]), {"error": "Internal server error"})
 
-    def test_collector_metrics_include_completed_crawl_signal(self) -> None:
+    def test_collector_metrics_include_successful_crawl_signal(self) -> None:
         calls: list[dict[str, object]] = []
 
         class FakeCloudWatch:
@@ -1318,8 +1318,11 @@ class LambdaHandlerTests(unittest.TestCase):
             started_at="2026-03-21T00:00:00+00:00",
             finished_at="2026-03-21T00:03:00+00:00",
             jobs_inserted=2,
+            jobs_found=5,
             errors_count=0,
             run_status="completed",
+            sources_succeeded=1,
+            health="healthy",
         )
 
         with patch.dict(sys.modules, {"boto3": fake_boto3}), patch.dict(
@@ -1331,7 +1334,7 @@ class LambdaHandlerTests(unittest.TestCase):
         self.assertEqual(calls[0]["Namespace"], "JobFinder")
         metric_data = calls[0]["MetricData"]
         metric_names = {metric["MetricName"] for metric in metric_data}  # type: ignore[index]
-        self.assertIn("CompletedCrawls", metric_names)
+        self.assertIn("SuccessfulCrawls", metric_names)
         self.assertIn("CrawlDurationSeconds", metric_names)
         self.assertEqual(
             metric_data[0]["Dimensions"],  # type: ignore[index]

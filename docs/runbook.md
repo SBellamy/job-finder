@@ -49,7 +49,7 @@ Keep personal settings in the private `terraform.tfvars` in the state bucket, no
 ## Stale or empty feed
 
 - Read the shortlist diagnostics before changing thresholds: no discoveries, no remote/US matches, fit rejection and later deduplication/publication exclusions are different outcomes. Diagnostics are a capped sample and do not invent older picks.
-- Check the latest completed run and each source's last successful fetch. A recent attempted run can still have failed every source.
+- Read `GET /health/freshness` (or the dashboard's Collection health panel). `latest_run` is the latest healthy or partial run; `latest_attempt` is the latest finished run of any health. A newer `degraded` attempt means most boards failed (read its `errors`); `empty` means boards answered with no postings at all, which usually points to a provider response or parser change rather than an empty market. `sources` counts followed/active boards fetched within the window, overdue past five days and currently failing; each source's `last_success_at` on `GET /sources` has the detail.
 - Check `collector_source_selection` logs for `overdue_count`: active/manual boards without a successful fetch in five days. Their open jobs are about to leave the seven-day view, so a rising count means the schedule or run budget is too small for the catalog. `collector_run_deadline` events show runs that stopped early to finish cleanly. A `running` crawl record older than the lock window marks a run that died without finishing.
 - Compare scheduler activity with the collector log group, error metrics and source catalog. Confirm the scheduler points to the intended function.
 - Run a bounded explicit-source collection to distinguish discovery failures from ATS/provider failures.

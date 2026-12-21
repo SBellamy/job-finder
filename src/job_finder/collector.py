@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from job_finder.ats import fetch_jobs
 from job_finder.discovery import discover_sources
-from job_finder.models import CrawlRunRecord, DiscoverySettings, JobRecord, SourceConfig, stable_job_id, stable_source_id, utc_now_iso
+from job_finder.models import CrawlRunRecord, DiscoverySettings, classify_run_health, JobRecord, SourceConfig, stable_job_id, stable_source_id, utc_now_iso
 from job_finder.normalize import canonicalize_url, classify_us_location, classify_workplace, description_fingerprint, is_us_location, strip_html
 from job_finder.scoring import FeedbackProfile, build_feedback_profile, score_job
 from job_finder.profile import SearchProfile
@@ -191,6 +191,7 @@ def collect_sources(
         run.run_status = "skipped"
         run.finished_at = utc_now_iso()
         run.errors.append("Skipped because another collector run is already active")
+        run.health = classify_run_health(run)
         repository.record_crawl_run(run)
         _log_event("collector_run_skipped", run_id=run.run_id, reason="active_lock")
         return run
@@ -209,18 +210,19 @@ def collect_sources(
             feedback_job_count=len(feedback_jobs),
             run_source=run.source,
         )
+        run.sources_selected = sum(1 for source in active_sources if source.enabled)
         if not active_sources:
             run.errors_count += 1
             run.errors.append("No ATS sources available for collection")
-        successful_sources = 0
         for index, source in enumerate(active_sources):
             if not source.enabled:
                 continue
             if deadline is not None and time.monotonic() >= deadline - DEADLINE_MARGIN_SECONDS:
                 # Unvisited boards keep their old last_checked_at, so rotation
                 # selects them first next run. This is not a source error.
+                run.sources_deferred = sum(1 for item in active_sources[index:] if item.enabled)
                 _log_event("collector_run_deadline", run_id=run.run_id,
-                           deferred_sources=sum(1 for item in active_sources[index:] if item.enabled),
+                           deferred_sources=run.sources_deferred,
                            seconds_remaining=round(deadline - time.monotonic(), 1))
                 if run.pages_checked == 0:
                     # Nothing was refreshed, so the run must not count as a
@@ -267,7 +269,9 @@ def collect_sources(
                     top_score=top_score,
                     disable_after_errors=settings.source_error_threshold,
                 )
-                successful_sources += 1
+                run.sources_succeeded += 1
+                if not built_jobs:
+                    run.sources_empty += 1
                 _log_event(
                     "collector_source_completed",
                     run_id=run.run_id,
@@ -285,6 +289,7 @@ def collect_sources(
                 )
             except Exception as exc:  # pragma: no cover - kept broad to protect scheduled runs
                 run.errors_count += 1
+                run.sources_failed += 1
                 error_message = f"{source.company} ({source.source_type}:{source.identifier}): {exc}"
                 repository.record_source_result(
                     source,
@@ -302,7 +307,7 @@ def collect_sources(
                     duration_seconds=round(time.monotonic() - source_started, 3),
                 )
                 logger.exception("Run %s failed for %s (%s:%s)", run.run_id, source.company, source.source_type, source.identifier)
-        run.run_status = ("failed" if successful_sources == 0 else "completed_with_errors") if run.errors_count else "completed"
+        run.run_status = ("failed" if run.sources_succeeded == 0 else "completed_with_errors") if run.errors_count else "completed"
     except Exception as exc:  # pragma: no cover - protects scheduled runs before source loop starts
         run.run_status = "failed"
         run.errors_count += 1
@@ -311,13 +316,20 @@ def collect_sources(
         logger.exception("Run %s failed before completion", run.run_id)
     finally:
         run.finished_at = utc_now_iso()
+        run.health = classify_run_health(run)
         repository.record_crawl_run(run)
         repository.release_collector_lock(lock_id=run.run_id)
         _log_event(
             "collector_run_completed",
             run_id=run.run_id,
             run_status=run.run_status,
+            health=run.health,
             pages_checked=run.pages_checked,
+            sources_selected=run.sources_selected,
+            sources_succeeded=run.sources_succeeded,
+            sources_failed=run.sources_failed,
+            sources_deferred=run.sources_deferred,
+            sources_empty=run.sources_empty,
             jobs_found=run.jobs_found,
             jobs_inserted=run.jobs_inserted,
             jobs_updated=run.jobs_updated,

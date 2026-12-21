@@ -124,6 +124,7 @@ def populate_demo(repository: LocalJsonRepository) -> None:
     repository.record_crawl_run(CrawlRunRecord(
         run_id="demo", started_at=utc_now_iso(), finished_at=utc_now_iso(),
         pages_checked=len(roles), jobs_found=len(roles), jobs_inserted=len(roles),
+        sources_selected=len(roles), sources_succeeded=len(roles), health="healthy",
     ))
 
 

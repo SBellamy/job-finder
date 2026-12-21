@@ -197,6 +197,21 @@ def _summary_record(item: dict[str, Any]) -> JobRecord:
     )
 
 
+def _latest_crawl_run(items: list[dict[str, Any]], *, successful_only: bool) -> CrawlRunRecord | None:
+    # Timestamps have one-second resolution, so back-to-back runs can share a
+    # finished_at: break ties by start time, then by recorded order.
+    candidates = [
+        (_sort_timestamp(item.get("finished_at")), _sort_timestamp(item.get("started_at")), position, CrawlRunRecord.from_item(item))
+        for position, item in enumerate(items)
+        if item.get("finished_at") and item.get("run_status") not in {"running", "skipped"}
+    ]
+    if successful_only:
+        candidates = [candidate for candidate in candidates if candidate[3].is_successful]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda candidate: candidate[:3])[3]
+
+
 class JobRepository(ABC):
     @abstractmethod
     def get_job(self, job_id: str) -> JobRecord | None:
@@ -250,7 +265,10 @@ class JobRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def latest_crawl_run(self) -> CrawlRunRecord | None:
+    def latest_crawl_run(self, *, successful_only: bool = True) -> CrawlRunRecord | None:
+        """Latest finished run that counts for freshness, or with
+        ``successful_only=False`` the latest finished attempt of any health
+        (skipped runs excluded)."""
         raise NotImplementedError
 
     @abstractmethod
@@ -462,15 +480,8 @@ class LocalJsonRepository(JobRepository):
         runs.append(run.to_item())
         self._write_json(self.runs_path, runs)
 
-    def latest_crawl_run(self) -> CrawlRunRecord | None:
-        records = [
-            CrawlRunRecord.from_item(item)
-            for item in self._read_json(self.runs_path)
-            if item.get("finished_at") and item.get("run_status", "completed") not in {"failed", "running", "skipped"}
-        ]
-        if not records:
-            return None
-        return sorted(records, key=lambda item: item.finished_at or item.started_at, reverse=True)[0]
+    def latest_crawl_run(self, *, successful_only: bool = True) -> CrawlRunRecord | None:
+        return _latest_crawl_run(self._read_json(self.runs_path), successful_only=successful_only)
 
     def _lock_path(self) -> Path:
         return self.runs_path.with_name("collector_lock.json")
@@ -1081,20 +1092,13 @@ class DynamoJobRepository(JobRepository):
     def record_crawl_run(self, run: CrawlRunRecord) -> None:
         self.crawl_runs_table.put_item(Item=run.to_item())
 
-    def latest_crawl_run(self) -> CrawlRunRecord | None:
+    def latest_crawl_run(self, *, successful_only: bool = True) -> CrawlRunRecord | None:
         response = self.crawl_runs_table.scan()
         items = response.get("Items", [])
         while "LastEvaluatedKey" in response:
             response = self.crawl_runs_table.scan(ExclusiveStartKey=response["LastEvaluatedKey"])
             items.extend(response.get("Items", []))
-        records = [
-            CrawlRunRecord.from_item(item)
-            for item in items
-            if item.get("finished_at") and item.get("run_status", "completed") not in {"failed", "running", "skipped"}
-        ]
-        if not records:
-            return None
-        return sorted(records, key=lambda item: item.finished_at or item.started_at, reverse=True)[0]
+        return _latest_crawl_run(items, successful_only=successful_only)
 
     def acquire_collector_lock(self, *, lock_id: str, expires_at_epoch: int) -> bool:
         from botocore.exceptions import ClientError
