@@ -20,19 +20,41 @@ Current resources use the `job-finder` name even if the product branding changes
 
 ### Changes applied by hand
 
-The workflow blocks changes to IAM, tables, buckets, CloudFront and other resources outside the deploy role. Apply those as an administrator from an up-to-date `main`, and stop on unexpected destroys or data-store replacement:
+The workflow blocks changes to IAM, tables, buckets, CloudFront and other resources outside the deploy role. Apply those as an administrator, from a clean copy of `main`. The checkout that held the old local state has a [placeholder](deployment.md#one-time-setup) that makes `terraform init` stop there.
 
-```bash
-umask 077
-eval "$(aws configure export-credentials --format env)"
-private="$(mktemp -d)"
-aws s3 cp "s3://$STATE_BUCKET/job-finder/dev/terraform.tfvars" "$private/"
-cd infra/terraform
-terraform init -backend-config="bucket=$STATE_BUCKET"
-terraform plan -var-file="$private/terraform.tfvars" -out="$private/tfplan"
-terraform apply "$private/tfplan"
-rm -r "$private"
-```
+1. Make the clean copy, from the repository root. Keep using the same terminal.
+
+   ```bash
+   umask 077
+   eval "$(aws configure export-credentials --format env)"
+   export STATE_BUCKET="job-finder-tfstate-$(aws sts get-caller-identity --query Account --output text)-us-west-2"
+   private="$(mktemp -d)"
+   git fetch origin
+   git worktree add --detach "$private/main" origin/main
+   cd "$private/main"
+   terraform -chdir=infra/terraform init -backend-config="bucket=$STATE_BUCKET"
+   ```
+
+2. Plan, and read the result. Stop on unexpected destroys or data-store replacement.
+
+   ```bash
+   aws s3 cp "s3://$STATE_BUCKET/job-finder/dev/terraform.tfvars" "$private/"
+   terraform -chdir=infra/terraform plan -var-file="$private/terraform.tfvars" -out="$private/tfplan"
+   ```
+
+3. Apply that plan.
+
+   ```bash
+   terraform -chdir=infra/terraform apply "$private/tfplan"
+   ```
+
+4. Remove the copy, which holds private values.
+
+   ```bash
+   cd -
+   git worktree remove "$private/main"
+   rm -r "$private"
+   ```
 
 ## Rollback
 

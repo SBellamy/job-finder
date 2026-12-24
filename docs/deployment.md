@@ -64,7 +64,7 @@ grep -E '^  "(serial|lineage)"' "$BACKUP/terraform.tfstate"
 terraform -chdir=infra/terraform plan -var-file="$BACKUP/terraform.tfvars"
 ```
 
-**5. Retire the local state.** An old checkout with no state would plan to create everything again. This placeholder makes Terraform stop instead.
+**5. Retire the local state.** An old checkout with no state would plan to create everything again. This placeholder makes Terraform stop instead. From then on, run Terraform from a [clean copy](runbook.md#changes-applied-by-hand).
 
 ```bash
 rm "$LIVE"/terraform.tfstate.backup "$LIVE"/terraform.tfvars
@@ -96,7 +96,7 @@ Also require pull requests and the `validate` check on `main`. Code on `main` ru
 
 ### First rollout
 
-The release workflow cannot create the sign-in resources, so an administrator applies this change once by hand, from an up-to-date `main`. Set `STATE_BUCKET` and `distribution` as in the one-time setup, and check that `allowed_origin` in the private variables is the dashboard URL.
+Done on December 24, 2026; a rebuild would need these steps again. The release workflow cannot create the sign-in resources, so an administrator applies them by hand. Run every step from the [clean copy](runbook.md#changes-applied-by-hand) made in the runbook's step 1. Set `distribution` as in the one-time setup, and check that `allowed_origin` in the private variables is the dashboard URL.
 
 1. Apply `infra/bootstrap` first. It lets the release roles read sign-in settings; without it, later plans fail.
 
@@ -105,9 +105,9 @@ The release workflow cannot create the sign-in resources, so an administrator ap
    terraform -chdir=infra/bootstrap apply -var "dashboard_distribution_id=$distribution"
    ```
 
-2. Apply `infra/terraform` using the runbook's [changes applied by hand](runbook.md#changes-applied-by-hand). Expect new Cognito resources and an authorizer, updates to the API, its stage, nine routes, the Lambdas and the dashboard files, and no destroys. From here the dashboard is closed until step 3.
+2. Apply `infra/terraform` using the runbook's steps 2 and 3. Expect new Cognito resources and an authorizer, updates to the API, its stage, nine routes, the Lambdas and the dashboard files, and no destroys. From here the dashboard is closed until step 3.
 3. Create your account, below.
-4. From the repository root, check that anonymous requests are refused, then sign in and check that jobs load.
+4. Check that anonymous requests are refused, then sign in and check that jobs load.
 
    ```bash
    export API_BASE_URL="$(terraform -chdir=infra/terraform output -raw api_base_url)"
@@ -118,6 +118,8 @@ The release workflow cannot create the sign-in resources, so an administrator ap
 Reverting this change would make the API public again.
 
 ### Accounts
+
+Run these from the [clean copy](runbook.md#changes-applied-by-hand) made in the runbook's step 1.
 
 ```bash
 pool="$(terraform -chdir=infra/terraform output -raw user_pool_id)"
@@ -135,10 +137,10 @@ Cognito emails a temporary password that lasts three days. The first sign-in ask
 
 Restoring an earlier state version was rehearsed on December 14, 2026, during the migration.
 
-Start every recovery by confirming that no Deploy run or local apply is active, and finish it with a plan that shows no unexpected changes.
+Run these from the [clean copy](runbook.md#changes-applied-by-hand) made in the runbook's step 1. Keep `-chdir`: without it, `state push` succeeds but writes a local file and leaves the S3 state broken. Start every recovery by confirming that no Deploy run or local apply is active, and finish it with a plan that shows no unexpected changes.
 
-- **Stuck lock.** `terraform force-unlock <lock-id>`, using the ID from the error message.
-- **State not saved after an apply.** The workflow stores `errored.tfstate` beside the run's plan. Download it and run `terraform state push errored.tfstate`.
+- **Stuck lock.** `terraform -chdir=infra/terraform force-unlock <lock-id>`, using the ID from the error message.
+- **State not saved after an apply.** The workflow stores `errored.tfstate` beside the run's plan. Download it to the root of the copy and run `terraform -chdir=infra/terraform state push - < errored.tfstate`.
 - **Damaged state.** Every write is a new object version. Find the last good one and copy it back over the current object:
 
   ```bash
@@ -149,4 +151,4 @@ Start every recovery by confirming that no Deploy run or local apply is active, 
     --copy-source "$STATE_BUCKET/$key?versionId=<version-id>"
   ```
 
-- **Lost bucket.** Recreate it as in step 2, importing the existing OIDC provider and roles, then initialize `infra/terraform` and `terraform state push` the newest copy you have. Take one after larger changes with `terraform state pull`, and store it privately.
+- **Lost bucket.** Recreate it as in step 2, importing the existing OIDC provider and roles, then initialize `infra/terraform` and push the newest copy you have with `terraform -chdir=infra/terraform state push - < <copy>`. Take one after larger changes with `terraform -chdir=infra/terraform state pull`, and store it privately.
