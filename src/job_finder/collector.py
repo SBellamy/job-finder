@@ -10,12 +10,12 @@ from uuid import uuid4
 
 from job_finder.ats import fetch_jobs
 from job_finder.discovery import discover_sources
-from job_finder.models import CrawlRunRecord, DiscoverySettings, classify_run_health, JobRecord, SourceConfig, stable_job_id, stable_source_id, utc_now_iso
+from job_finder.models import CrawlRunRecord, DiscoverySettings, classify_run_health, JobRecord, SourceCatalogRecord, SourceConfig, stable_job_id, stable_source_id, utc_now_iso
 from job_finder.normalize import canonicalize_url, classify_us_location, classify_workplace, description_fingerprint, is_us_location, strip_html
-from job_finder.scoring import FeedbackProfile, build_feedback_profile, score_job
+from job_finder.scoring import SHORTLIST_MIN_SCORE, FeedbackProfile, build_feedback_profile, score_job
 from job_finder.profile import SearchProfile
 from job_finder.read_model import sort_timestamp
-from job_finder.storage import JobRepository, RawPayloadStore
+from job_finder.storage import PERMANENT_SOURCE_ERROR_RE, JobRepository, RawPayloadStore
 
 
 logger = logging.getLogger(__name__)
@@ -29,6 +29,15 @@ DEFAULT_LOCK_SECONDS = 900
 # Boards not successfully fetched within this window are about to fall out of
 # the default seven-day availability view.
 OVERDUE_SOURCE_DAYS = 5
+# A run only covers ``max_sources_per_run`` boards, so a newly found board is
+# fetched once and joins the catalog only if it has a job that fits. Both limits
+# keep these checks from using up collection time; the rest wait for later runs.
+MAX_FIT_CHECKS_PER_RUN = 20
+FIT_CHECK_SECONDS = 90
+# Boards without a fitting job are looked at again when a search still lists
+# them after this long. A board that could not be reached is retried sooner.
+FIT_RECHECK_DAYS = 30
+FIT_ERROR_RETRY_HOURS = 24
 
 
 def _log_event(event: str, **payload: Any) -> None:
@@ -112,11 +121,87 @@ def _apply_source_controls(sources: list[SourceConfig]) -> list[SourceConfig]:
     return sorted(available_sources, key=_source_priority, reverse=True)
 
 
+def _has_fitting_job(source: SourceConfig, feedback_profile: FeedbackProfile | None, search_profile: SearchProfile | None) -> bool:
+    """Whether any open job would pass the shortlist's location, score and personal rules."""
+    _payload, raw_jobs = fetch_jobs(source)
+    for raw_job in raw_jobs:
+        job = build_job_record(source, raw_job, None, feedback_profile=feedback_profile, search_profile=search_profile)
+        if (job.is_eligible and job.us_location_confidence == "confirmed" and job.score >= SHORTLIST_MIN_SCORE
+                and not (job.metadata.get("fit") or {}).get("hard_rejected")):
+            return True
+    return False
+
+
+def _fit_check_due(record: SourceCatalogRecord) -> bool:
+    error = record.metadata.get("last_error_message")
+    retry_soon = error and not PERMANENT_SOURCE_ERROR_RE.search(error)
+    wait_seconds = FIT_ERROR_RETRY_HOURS * 3600 if retry_soon else FIT_RECHECK_DAYS * 86400
+    return sort_timestamp(record.last_checked_at) <= datetime.now(UTC).timestamp() - wait_seconds
+
+
+def _add_discovered_sources(
+    settings: DiscoverySettings,
+    repository: JobRepository,
+    *,
+    feedback_profile: FeedbackProfile | None,
+    search_profile: SearchProfile | None,
+    deadline: float | None,
+) -> dict[str, Any]:
+    """Search for boards, add the new ones that fit, and report what happened."""
+    searches: list[dict[str, Any]] = []
+    try:
+        found = discover_sources(settings, searches)
+    except Exception as exc:
+        found = []
+        searches.append({"name": "discovery", "boards": 0, "failed": 1, "error": str(exc)[:200]})
+        _log_event("collector_discovery_failed", error=str(exc))
+        logger.exception("Source discovery failed; continuing with existing source catalog")
+    pending: list[tuple[float, SourceConfig]] = []
+    for source in found:
+        record = repository.get_source_record(stable_source_id(source.source_type, source.identifier))
+        if record is None:
+            pending.append((0.0, source))
+        elif record.status != "no_fit":
+            repository.upsert_source(source)
+        elif record.enabled and not record.metadata.get("blocked") and _fit_check_due(record):
+            pending.append((sort_timestamp(record.last_checked_at), source))
+    # Never-checked boards first, so repeated failures cannot hold them back.
+    pending.sort(key=lambda item: item[0])
+    stop_at = time.monotonic() + FIT_CHECK_SECONDS
+    if deadline is not None:
+        stop_at = min(stop_at, deadline - DEADLINE_MARGIN_SECONDS)
+    checked = 0
+    unreachable = 0
+    added: list[str] = []
+    for _last_checked, source in pending[:MAX_FIT_CHECKS_PER_RUN]:
+        if time.monotonic() >= stop_at:
+            break
+        checked += 1
+        try:
+            fits, error = _has_fitting_job(source, feedback_profile, search_profile), None
+        except Exception as exc:
+            fits, error = False, f"{type(exc).__name__}: {exc}"
+            unreachable += 1
+        repository.record_fit_check(source, fits=fits, error_message=error)
+        if fits:
+            added.append(stable_source_id(source.source_type, source.identifier))
+    report = {"searches": searches, "checked": checked, "added": added, "unreachable": unreachable,
+              "waiting": len(pending) - checked}
+    _log_event("collector_discovery_completed", **report)
+    return report
+
+
 def resolve_sources(
     explicit_sources: list[SourceConfig],
     discovery_settings: DiscoverySettings,
     repository: JobRepository,
+    *,
+    feedback_profile: FeedbackProfile | None = None,
+    search_profile: SearchProfile | None = None,
+    deadline: float | None = None,
+    run: CrawlRunRecord | None = None,
 ) -> list[SourceConfig]:
+    """Choose this run's boards; a search's outcome is stored on ``run``."""
     budget = discovery_settings.max_sources_per_run
     if explicit_sources:
         controlled = []
@@ -128,14 +213,11 @@ def resolve_sources(
                 source = replace(source, enabled=source.enabled and record.enabled, metadata=metadata)
             controlled.append(source)
         return _apply_source_controls(controlled)[:budget]
-    try:
-        fresh_sources = discover_sources(discovery_settings)
-    except Exception as exc:
-        fresh_sources = []
-        _log_event("collector_discovery_failed", error=str(exc))
-        logger.exception("Source discovery failed; continuing with existing source catalog")
-    for source in fresh_sources:
-        repository.upsert_source(source)
+    if discovery_settings.enabled:
+        report = _add_discovered_sources(discovery_settings, repository, feedback_profile=feedback_profile,
+                                         search_profile=search_profile, deadline=deadline)
+        if run is not None:
+            run.discovery = report
     # Catalog quality is useful for display, but repeatedly slicing that order
     # starves boards outside the first page. Allocate explicit exploration and
     # recheck lanes, then rotate previously checked boards oldest-first.
@@ -200,9 +282,10 @@ def collect_sources(
         # Record the attempt up front: a run that dies without reaching
         # ``finally`` still leaves a visible "running" record.
         repository.record_crawl_run(run)
-        active_sources = resolve_sources(sources, settings, repository)
         feedback_jobs = repository.list_feedback_jobs(limit=1000)
         feedback_profile = build_feedback_profile(feedback_jobs)
+        active_sources = resolve_sources(sources, settings, repository, feedback_profile=feedback_profile,
+                                         search_profile=search_profile, deadline=deadline, run=run)
         _log_event(
             "collector_run_started",
             run_id=run.run_id,

@@ -101,8 +101,24 @@ def _source_initial_status(source: SourceConfig) -> str:
     return "candidate"
 
 
+def _apply_fit_check(record: SourceCatalogRecord, *, fits: bool, error_message: str | None) -> None:
+    now = utc_now_iso()
+    record.last_seen_at = now
+    record.metadata.pop("last_error_message", None)
+    if fits:
+        # Left unchecked so the next selection treats it as a new board.
+        record.status = "candidate"
+        record.last_checked_at = None
+        return
+    record.status = "no_fit"
+    record.last_checked_at = now
+    if error_message:
+        record.last_error_at = now
+        record.metadata["last_error_message"] = error_message[:500]
+
+
 def _sort_source_records(records: list[SourceCatalogRecord]) -> list[SourceCatalogRecord]:
-    status_priority = {"manual": 0, "active": 1, "candidate": 2, "low_value": 3, "dead": 9}
+    status_priority = {"manual": 0, "active": 1, "candidate": 2, "low_value": 3, "no_fit": 4, "dead": 9}
     return sorted(
         records,
         key=lambda item: (
@@ -305,6 +321,15 @@ class JobRepository(ABC):
 
     def get_source_record(self, source_id: str) -> SourceCatalogRecord | None:
         return None
+
+    @abstractmethod
+    def record_fit_check(self, source: SourceConfig, *, fits: bool, error_message: str | None = None) -> None:
+        """Remember a newly found board as a ``candidate`` or as ``no_fit``.
+
+        ``no_fit`` boards are never collected, but storing them stops every run
+        from fetching them again. Boards with any other status are left alone.
+        """
+        raise NotImplementedError
 
     @abstractmethod
     def update_source_control(
@@ -521,7 +546,7 @@ class LocalJsonRepository(JobRepository):
                 **({"company_size": source.company_size} if source.company_size != "unknown" else {}),
                 **({"company_tags": list(source.company_tags)} if source.company_tags else {}),
             }
-            if existing.status == "dead":
+            if existing.status in {"dead", "no_fit"}:
                 existing.status = _revived_status(existing)
                 existing.error_count = 0
                 existing.last_error_at = None
@@ -567,6 +592,20 @@ class LocalJsonRepository(JobRepository):
             if item["source_id"] == source_id:
                 return SourceCatalogRecord.from_item(item)
         return None
+
+    def record_fit_check(self, source: SourceConfig, *, fits: bool, error_message: str | None = None) -> None:
+        items = self._read_json(self.sources_path)
+        source_id = stable_source_id(source.source_type, source.identifier)
+        index = next((position for position, item in enumerate(items) if item["source_id"] == source_id), None)
+        record = SourceCatalogRecord.from_source(source) if index is None else SourceCatalogRecord.from_item(items[index])
+        if index is not None and record.status != "no_fit":
+            return
+        _apply_fit_check(record, fits=fits, error_message=error_message)
+        if index is None:
+            items.append(record.to_item())
+        else:
+            items[index] = record.to_item()
+        self._write_json(self.sources_path, items)
 
     def update_source_control(
         self,
@@ -1153,7 +1192,7 @@ class DynamoJobRepository(JobRepository):
                 **({"company_size": source.company_size} if source.company_size != "unknown" else {}),
                 **({"company_tags": list(source.company_tags)} if source.company_tags else {}),
             }
-            if record.status == "dead":
+            if record.status in {"dead", "no_fit"}:
                 record.status = _revived_status(record)
                 record.error_count = 0
                 record.last_error_at = None
@@ -1197,6 +1236,14 @@ class DynamoJobRepository(JobRepository):
     def get_source_record(self, source_id: str) -> SourceCatalogRecord | None:
         item = self.sources_table.get_item(Key={"source_id": source_id}, ConsistentRead=True).get("Item")
         return SourceCatalogRecord.from_item(item) if item else None
+
+    def record_fit_check(self, source: SourceConfig, *, fits: bool, error_message: str | None = None) -> None:
+        existing = self.get_source_record(stable_source_id(source.source_type, source.identifier))
+        if existing and existing.status != "no_fit":
+            return
+        record = existing or SourceCatalogRecord.from_source(source)
+        _apply_fit_check(record, fits=fits, error_message=error_message)
+        self.sources_table.put_item(Item=record.to_item())
 
     def update_source_control(
         self,

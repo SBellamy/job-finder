@@ -1139,11 +1139,11 @@ class DiscoveryTests(unittest.TestCase):
             "job_finder.discovery.discover_urls_via_bing_rss",
             return_value=["https://jobs.lever.co/netlify/platform-engineer"],
         ), patch(
-            "job_finder.discovery.discover_urls_via_duckduckgo",
+            "job_finder.discovery.discover_urls_via_hn_hiring",
             return_value=["https://jobs.lever.co/clickhouse/platform-engineer"],
         ):
             settings = DiscoverySettings(
-                strategies=["bing_rss", "duckduckgo"],
+                strategies=["bing_rss", "hn_hiring"],
                 keywords=["platform engineer"],
                 source_types=["lever"],
             )

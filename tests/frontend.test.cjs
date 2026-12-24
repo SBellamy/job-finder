@@ -178,6 +178,28 @@ test('collection health shows a newer degraded run even while an older run keeps
   assert.equal(elements.get('#freshnessSources').textContent, '6/10 boards fetched in 24h • 2 overdue (5d+) • 3 failing');
 });
 
+test('collection health reports what the board search found, from the newest run', () => {
+  const { run, elements } = dashboard();
+  const line = () => elements.get('#freshnessDiscovery').textContent;
+  run(`toggled = null; elements.freshnessDiscovery.classList.toggle = (name, on) => { toggled = on; };
+    state.freshness = {ok: true, max_age_hours: 24, age_seconds: 60,
+      latest_run: {run_id: 'good', health: 'healthy', finished_at: new Date().toISOString(), discovery: {searches: [{name: 'bing_rss', boards: 9, failed: 0}]}},
+      latest_attempt: {run_id: 'bad', health: 'degraded', finished_at: new Date().toISOString(), discovery: {
+        searches: [{name: 'hn_hiring', boards: 76, failed: 0}, {name: 'bing_rss', boards: 0, failed: 0}, {name: 'other', boards: 0, failed: 1}],
+        checked: 20, added: ['ashby::clickhouse', 'greenhouse::odinlabs'], unreachable: 1, waiting: 38}},
+    }; realRenderFreshness();`);
+  assert.equal(elements.get('#freshnessDiscovery').hidden, false);
+  assert.equal(line(), 'Board search: Hacker News 76 boards • Bing found nothing • other failed • 20 new checked, 2 added (clickhouse, odinlabs), 1 unreachable, 38 waiting');
+  assert.equal(run('toggled'), false);
+
+  run(`state.freshness.latest_attempt.discovery = {searches: [{name: 'hn_hiring', boards: 0, failed: 1}, {name: 'bing_rss', boards: 0, failed: 0}]}; realRenderFreshness();`);
+  assert.equal(line(), 'Board search: Hacker News failed • Bing found nothing • 0 new checked, 0 added');
+  assert.equal(run('toggled'), true);
+
+  run(`state.freshness.latest_attempt.discovery = {}; realRenderFreshness();`);
+  assert.equal(elements.get('#freshnessDiscovery').hidden, true);
+});
+
 test('collection health hides the attempt warning when the latest run is the successful one', () => {
   const { run, elements } = dashboard();
   run(`state.freshness = {

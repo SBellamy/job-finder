@@ -9,6 +9,11 @@ from job_finder.models import JobRecord, SourceConfig
 from job_finder.normalize import contains_phrase, normalize_whitespace
 from job_finder.profile import SearchProfile, assess_fit
 
+
+# Default score a job needs to reach the shortlist, and the bar a newly found
+# board has to meet with at least one job before it joins the catalog.
+SHORTLIST_MIN_SCORE = 40
+
 RANKING_VERSION = "2026-11-28-experience-v1"
 
 
