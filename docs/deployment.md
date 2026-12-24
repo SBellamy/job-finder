@@ -137,10 +137,10 @@ Cognito emails a temporary password that lasts three days. The first sign-in ask
 
 Restoring an earlier state version was rehearsed on December 14, 2026, during the migration.
 
-Run Terraform from a [clean copy](runbook.md#changes-applied-by-hand). Start every recovery by confirming that no Deploy run or local apply is active, and finish it with a plan that shows no unexpected changes.
+Run these from the [clean copy](runbook.md#changes-applied-by-hand) made in the runbook's step 1. Keep `-chdir`: without it, `state push` succeeds but writes a local file and leaves the S3 state broken. Start every recovery by confirming that no Deploy run or local apply is active, and finish it with a plan that shows no unexpected changes.
 
-- **Stuck lock.** `terraform force-unlock <lock-id>`, using the ID from the error message.
-- **State not saved after an apply.** The workflow stores `errored.tfstate` beside the run's plan. Download it and run `terraform state push errored.tfstate`.
+- **Stuck lock.** `terraform -chdir=infra/terraform force-unlock <lock-id>`, using the ID from the error message.
+- **State not saved after an apply.** The workflow stores `errored.tfstate` beside the run's plan. Download it to the root of the copy and run `terraform -chdir=infra/terraform state push - < errored.tfstate`.
 - **Damaged state.** Every write is a new object version. Find the last good one and copy it back over the current object:
 
   ```bash
@@ -151,4 +151,4 @@ Run Terraform from a [clean copy](runbook.md#changes-applied-by-hand). Start eve
     --copy-source "$STATE_BUCKET/$key?versionId=<version-id>"
   ```
 
-- **Lost bucket.** Recreate it as in step 2, importing the existing OIDC provider and roles, then initialize `infra/terraform` and `terraform state push` the newest copy you have. Take one after larger changes with `terraform state pull`, and store it privately.
+- **Lost bucket.** Recreate it as in step 2, importing the existing OIDC provider and roles, then initialize `infra/terraform` and push the newest copy you have with `terraform -chdir=infra/terraform state push - < <copy>`. Take one after larger changes with `terraform -chdir=infra/terraform state pull`, and store it privately.
