@@ -49,6 +49,7 @@ const elements = {
   freshnessDetail: document.querySelector("#freshnessDetail"),
   freshnessAttempt: document.querySelector("#freshnessAttempt"),
   freshnessSources: document.querySelector("#freshnessSources"),
+  freshnessDiscovery: document.querySelector("#freshnessDiscovery"),
   jobsGrid: document.querySelector("#jobsGrid"),
   template: document.querySelector("#jobCardTemplate"),
   workspace: document.querySelector("#top"),
@@ -517,6 +518,21 @@ function describeRun(run) {
   return `${label} • ${describeRunBoards(run)} • ${run.jobs_found || 0} found`;
 }
 
+const BOARD_SEARCH_LABELS = { hn_hiring: "Hacker News", bing_rss: "Bing" };
+
+function describeBoardSearch(discovery) {
+  const searches = (discovery.searches || []).map((search) => {
+    const label = BOARD_SEARCH_LABELS[search.name] || search.name;
+    const failed = search.failed ? (search.boards ? ", some searches failed" : " failed") : "";
+    return search.boards ? `${label} ${search.boards} boards${failed}` : `${label}${failed || " found nothing"}`;
+  });
+  const added = discovery.added || [];
+  const names = added.map((sourceId) => sourceId.split("::").pop()).join(", ");
+  const unreachable = discovery.unreachable ? `, ${discovery.unreachable} unreachable` : "";
+  const waiting = discovery.waiting ? `, ${discovery.waiting} waiting` : "";
+  return `Board search: ${searches.join(" • ")} • ${discovery.checked || 0} new checked, ${added.length} added${names ? ` (${names})` : ""}${unreachable}${waiting}`;
+}
+
 function renderFreshness() {
   const freshness = state.freshness;
   elements.freshnessStatus.classList.toggle("status-bad", !freshness?.ok);
@@ -536,6 +552,15 @@ function renderFreshness() {
   elements.freshnessSources.hidden = !sources?.tracked;
   if (sources?.tracked) {
     elements.freshnessSources.textContent = `${sources.fresh}/${sources.tracked} boards fetched in ${freshness.max_age_hours}h • ${sources.overdue} overdue (${sources.overdue_days}d+) • ${sources.failing} failing`;
+  }
+
+  // The newest finished run says whether searching for new boards still works.
+  const discovery = (attempt || latestRun)?.discovery;
+  const searches = discovery?.searches || [];
+  elements.freshnessDiscovery.hidden = !searches.length;
+  elements.freshnessDiscovery.classList.toggle("status-bad", searches.every((search) => !search.boards));
+  if (searches.length) {
+    elements.freshnessDiscovery.textContent = describeBoardSearch(discovery);
   }
 
   if (!latestRun) {

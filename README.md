@@ -34,8 +34,11 @@ To expand coverage through search while retaining catalog sources:
 
 ```bash
 PYTHONPATH=src python3 -m job_finder collect \
+  --discovery-strategies '["hn_hiring","bing_rss"]' \
   --discovery-keywords '["devops","sre","platform engineer","cloudops","terraform","aws"]'
 ```
+
+`hn_hiring` reads the monthly Hacker News hiring threads; `bing_rss` searches by keyword and often finds nothing. Only boards with a job that would reach your shortlist are added. Use `python3 -m job_finder discover` with `--strategies` to see what each search finds without saving anything.
 
 Supported ATS providers: Ashby, Greenhouse, Lever, SmartRecruiters and Workable. The dashboard can follow an employer by pasting its board or job URL. A followed board is collected on a later run; following alone does not trigger a crawl.
 

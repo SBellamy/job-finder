@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
+from functools import partial
 from html import unescape
-from typing import Iterable
-from urllib.parse import parse_qs, quote_plus, unquote, urlparse
+from typing import Any, Callable, Iterable
+from urllib.parse import parse_qs, quote_plus, urlparse
 from urllib.request import Request, urlopen
 
+from job_finder.ats.http import fetch_json
 from job_finder.models import DiscoverySettings, SourceConfig
 
 
@@ -57,7 +60,9 @@ DEFAULT_DISCOVERY_KEYWORDS = [
     "automation",
 ]
 
-RESULT_LINK_RE = re.compile(r'class="result__a" href="([^"]+)"')
+HN_API_BASE = "https://hn.algolia.com/api/v1"
+HN_HIRING_THREADS = 3
+HN_LINK_RE = re.compile(r'href="([^"]+)"')
 
 
 def _fetch_text(url: str, timeout: float = 20.0) -> str:
@@ -69,16 +74,6 @@ def _fetch_text(url: str, timeout: float = 20.0) -> str:
     )
     with urlopen(request, timeout=timeout) as response:
         return response.read().decode("utf-8", "ignore")
-
-
-def _duckduckgo_result_url(href: str) -> str | None:
-    if href.startswith("//duckduckgo.com/l/?"):
-        query = parse_qs(urlparse(f"https:{href}").query)
-        target = query.get("uddg", [None])[0]
-        return unquote(target) if target else None
-    if href.startswith("http://") or href.startswith("https://"):
-        return href
-    return None
 
 
 def extract_source_from_url(source_type: str, url: str) -> SourceConfig | None:
@@ -135,33 +130,36 @@ def extract_source_from_url(source_type: str, url: str) -> SourceConfig | None:
     )
 
 
-def discover_urls_via_duckduckgo(source_type: str, *, keywords: Iterable[str], pages_per_query: int) -> list[str]:
-    queries = ATS_DISCOVERY_CONFIG[source_type]["queries"]
-    allowed_hosts = ATS_DISCOVERY_CONFIG[source_type]["allowed_hosts"]
-    discovered: list[str] = []
-    seen: set[str] = set()
-    for query_template in queries:
-        for keyword in keywords:
-            query = str(query_template).format(keyword=keyword)
-            for page_index in range(pages_per_query):
-                offset = page_index * 30
-                url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}&s={offset}"
-                body = _fetch_text(url)
-                matches = RESULT_LINK_RE.findall(body)
-                if not matches:
-                    break
-                for href in matches:
-                    target = _duckduckgo_result_url(unescape(href))
-                    if not target:
-                        continue
-                    parsed = urlparse(target)
-                    if parsed.netloc.lower() not in allowed_hosts:
-                        continue
-                    normalized = target.rstrip("/")
-                    if normalized not in seen:
-                        seen.add(normalized)
-                        discovered.append(normalized)
-    return discovered
+def discover_urls_via_hn_hiring(threads: int = HN_HIRING_THREADS) -> list[str]:
+    """Board links from the latest monthly Hacker News "Who is hiring?" threads.
+
+    Employers post these themselves, so one request per thread lists boards for
+    every ATS without a search engine. Only top-level comments are postings.
+    """
+    listing, _ = fetch_json(f"{HN_API_BASE}/search_by_date?tags=story,author_whoishiring&hitsPerPage={threads * 4}")
+    thread_ids = [
+        str(hit.get("objectID"))
+        for hit in listing.get("hits") or []
+        if "who is hiring" in str(hit.get("title") or "").lower() and str(hit.get("objectID")).isdigit()
+    ][:threads]
+    if not thread_ids:
+        raise ValueError("No Hacker News hiring threads found")
+    allowed_hosts = {host for config in ATS_DISCOVERY_CONFIG.values() for host in config["allowed_hosts"]}
+    discovered: dict[str, None] = {}
+    for thread_id in thread_ids:
+        thread, _ = fetch_json(f"{HN_API_BASE}/items/{thread_id}")
+        for comment in thread.get("children") or []:
+            for href in HN_LINK_RE.findall(comment.get("text") or ""):
+                url = unescape(href).strip().rstrip("/")
+                try:
+                    host = urlparse(url).netloc.lower()
+                except ValueError:
+                    # Anyone can post here; one malformed link must not hide
+                    # every other board.
+                    continue
+                if host in allowed_hosts:
+                    discovered.setdefault(url)
+    return list(discovered)
 
 
 def discover_urls_via_bing_rss(source_type: str, *, keywords: Iterable[str], pages_per_query: int) -> list[str]:
@@ -192,50 +190,58 @@ def discover_urls_via_bing_rss(source_type: str, *, keywords: Iterable[str], pag
     return discovered
 
 
-def discover_sources(settings: DiscoverySettings) -> list[SourceConfig]:
+def _searches(strategy: str, settings: DiscoverySettings, source_types: list[str]) -> list[Callable[[], list[str]]]:
+    if strategy == "hn_hiring":
+        return [discover_urls_via_hn_hiring]
+    if strategy == "bing_rss":
+        keywords = settings.keywords or list(DEFAULT_DISCOVERY_KEYWORDS)
+        return [
+            partial(discover_urls_via_bing_rss, source_type, keywords=keywords, pages_per_query=settings.pages_per_query)
+            for source_type in source_types
+        ]
+    raise ValueError(f"Unsupported discovery strategy: {strategy}")
+
+
+def discover_sources(settings: DiscoverySettings, report: list[dict[str, Any]] | None = None) -> list[SourceConfig]:
+    """Find ATS boards with every configured strategy.
+
+    One failing search never stops the others. ``report`` receives one entry
+    per strategy (boards found, searches failed, last error), so a search that
+    breaks or quietly finds nothing is visible instead of looking like success.
+    """
     if not settings.enabled:
         return []
-    strategies = settings.strategies or [settings.strategy]
-    unsupported = [strategy for strategy in strategies if strategy not in {"bing_rss", "duckduckgo"}]
-    if unsupported:
-        raise ValueError(f"Unsupported discovery strategy: {', '.join(unsupported)}")
-
-    keywords = settings.keywords or list(DEFAULT_DISCOVERY_KEYWORDS)
-    deduped_sources: dict[tuple[str, str], SourceConfig] = {}
-    for source_type in settings.source_types:
-        if source_type not in ATS_DISCOVERY_CONFIG:
-            continue
-        source_count = 0
-        for strategy in strategies:
+    source_types = [source_type for source_type in settings.source_types if source_type in ATS_DISCOVERY_CONFIG]
+    found: dict[tuple[str, str], SourceConfig] = {}
+    for strategy in dict.fromkeys(settings.strategies or [settings.strategy]):
+        outcome: dict[str, Any] = {"name": strategy, "boards": 0, "failed": 0, "error": ""}
+        boards: set[tuple[str, str]] = set()
+        added: Counter[str] = Counter()
+        try:
+            searches = _searches(strategy, settings, source_types)
+        except ValueError as exc:
+            searches = []
+            outcome.update(failed=1, error=str(exc))
+        for search in searches:
             try:
-                if strategy == "bing_rss":
-                    urls = discover_urls_via_bing_rss(
-                        source_type,
-                        keywords=keywords,
-                        pages_per_query=settings.pages_per_query,
-                    )
-                else:
-                    urls = discover_urls_via_duckduckgo(
-                        source_type,
-                        keywords=keywords,
-                        pages_per_query=settings.pages_per_query,
-                    )
-            except Exception:
+                urls = search()
+            except Exception as exc:
+                outcome.update(failed=outcome["failed"] + 1, error=f"{type(exc).__name__}: {exc}"[:200])
                 continue
             for url in urls:
-                source = extract_source_from_url(source_type, url)
+                source = next((match for source_type in source_types if (match := extract_source_from_url(source_type, url))), None)
                 if source is None:
                     continue
                 key = (source.source_type, source.identifier.lower())
-                if key in deduped_sources:
+                boards.add(key)
+                # The cap bounds noisy search engines. Hiring threads are a
+                # short list in a fixed order, so capping them would hide the
+                # same boards on every run.
+                if key in found or (strategy != "hn_hiring" and added[source.source_type] >= settings.max_sources_per_ats):
                     continue
-                deduped_sources[key] = source
-                source_count += 1
-                if source_count >= settings.max_sources_per_ats:
-                    break
-            if source_count >= settings.max_sources_per_ats:
-                break
-
-    sources = list(deduped_sources.values())
-    sources.sort(key=lambda item: (item.source_type, item.identifier.lower()))
-    return sources
+                found[key] = source
+                added[source.source_type] += 1
+        outcome["boards"] = len(boards)
+        if report is not None:
+            report.append(outcome)
+    return sorted(found.values(), key=lambda item: (item.source_type, item.identifier.lower()))

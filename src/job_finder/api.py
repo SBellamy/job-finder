@@ -15,6 +15,7 @@ from job_finder.storage import _sort_timestamp, source_quality_score
 from job_finder.normalize import normalize_whitespace
 from job_finder.discovery import ATS_DISCOVERY_CONFIG, extract_source_from_url
 from job_finder.collector import OVERDUE_SOURCE_DAYS
+from job_finder.scoring import SHORTLIST_MIN_SCORE
 
 
 VALID_STATUSES = {"new", "saved", "dismissed", "applied"}
@@ -318,7 +319,7 @@ def get_digest(repository: JobRepository, query: dict[str, str | None]) -> dict[
     limit = _bounded_limit(query.get("limit"), default=20, maximum=50)
     hours = _bounded_limit(query.get("hours"), default=24, maximum=168)
     max_per_company = _bounded_limit(query.get("max_per_company"), default=2, maximum=50)
-    min_score = int(query.get("min_score") or "40")
+    min_score = int(query.get("min_score") or SHORTLIST_MIN_SCORE)
     now = datetime.now(UTC)
     window_start = now - timedelta(hours=hours)
     candidate_jobs = repository.list_jobs(

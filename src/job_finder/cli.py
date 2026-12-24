@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from job_finder.api import get_digest, list_sources
@@ -125,7 +126,9 @@ def main() -> int:
             max_sources_per_run=args.max_run,
             keywords=keywords,
         )
-        print(json.dumps([source.to_dict() for source in discover_sources(discovery_settings)], indent=2))
+        report: list[dict] = []
+        print(json.dumps([source.to_dict() for source in discover_sources(discovery_settings, report)], indent=2))
+        print(json.dumps({"searches": report}), file=sys.stderr)
         return 0
     if args.command == "digest":
         repository = LocalJsonRepository(jobs_path=args.jobs)

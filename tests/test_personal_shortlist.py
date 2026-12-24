@@ -179,7 +179,7 @@ class SourceRotationTests(unittest.TestCase):
             visited=set()
             for i in range(4):
                 discoveries=[SourceConfig('New','greenhouse',f'new{i}')]
-                with patch('job_finder.collector.discover_sources',return_value=discoveries):
+                with patch('job_finder.collector.discover_sources',return_value=discoveries),patch('job_finder.collector._has_fitting_job',return_value=True):
                     chosen=resolve_sources([],DiscoverySettings(max_sources_per_run=4,max_low_value_rechecks_per_run=0),repo)
                 visited.update(source.identifier for source in chosen)
                 for source in chosen:repo.record_source_result(source,was_success=True)

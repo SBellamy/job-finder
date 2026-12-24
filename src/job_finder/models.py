@@ -134,6 +134,10 @@ class CrawlRunRecord:
     # One of RUN_HEALTH_STATES for a finished run; empty while running or
     # when the run was skipped.
     health: str = ""
+    # What the board search found and what the fit check did with it; empty
+    # when the run did not search. Problems here do not affect ``health``,
+    # which describes the postings that were refreshed.
+    discovery: dict[str, Any] = field(default_factory=dict)
 
     @property
     def is_successful(self) -> bool:
@@ -150,6 +154,7 @@ class CrawlRunRecord:
                     "sources_selected", "sources_succeeded", "sources_failed", "sources_deferred", "sources_empty"):
             payload[key] = int(payload.get(key, 0) or 0)
         payload["errors"] = list(payload.get("errors") or [])
+        payload["discovery"] = dict(payload.get("discovery") or {})
         payload["run_status"] = str(payload.get("run_status") or "completed")
         if not payload.get("health") and payload.get("finished_at"):
             # Runs recorded before board-level counts existed keep the meaning
