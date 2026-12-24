@@ -1296,7 +1296,7 @@ class LambdaHandlerTests(unittest.TestCase):
             response = api_handler(
                 {
                     "rawPath": "/jobs",
-                    "requestContext": {"http": {"method": "GET"}},
+                    "requestContext": {"http": {"method": "GET"}, "authorizer": {"jwt": {"claims": {"sub": "owner"}}}},
                     "queryStringParameters": {},
                 },
                 None,

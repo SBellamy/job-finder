@@ -67,7 +67,8 @@ flowchart LR
     Collector --> Raw[(S3 payloads)]
     Collector --> Monitoring[CloudWatch logs / metrics / alarms]
     User[Browser] --> Frontend[CloudFront + private S3]
-    User --> Gateway[API Gateway]
+    User --> SignIn[Cognito sign-in]
+    User --> Gateway[API Gateway + token check]
     Gateway --> API[API Lambda]
     API --> DB
 ```
@@ -78,7 +79,7 @@ See the [documentation index](docs/README.md), including [architecture and trade
 
 The indexed feed is deployed behind a rollback flag; full-description search remains scan-based. The November 15 release reduced the observed median 100-job feed request from 9.90 s to 0.44 s in a three-request comparison; see [performance and migration evidence](docs/performance.md) for measurements and limits.
 
-The API is a personal deployment without user authentication. See the [read-path rollout](docs/feed-indexes.md) for backfill, verification and remaining limits.
+The deployed dashboard requires sign-in, and every API route that reads or changes data rejects requests without it. Accounts are created by the owner; there is no public sign-up. The local server and demo listen only on this computer and need no account. See the [read-path rollout](docs/feed-indexes.md) for backfill, verification and remaining limits.
 
 ## Deploy and verify
 
@@ -96,17 +97,11 @@ terraform plan
 terraform apply
 ```
 
-Terraform outputs the dashboard URL, API base URL, collector Lambda name, jobs table and raw payload bucket. Set `allowed_origin` to the dashboard's CloudFront origin. Use `terraform output` to retrieve deployed values; do not commit local state or variables.
+Then [create your account](docs/deployment.md#sign-in); the dashboard shows nothing without one. Terraform outputs the dashboard URL, API base URL, collector Lambda name, jobs table and raw payload bucket. Set `allowed_origin` to the dashboard's CloudFront origin. Use `terraform output` to retrieve deployed values; do not commit local state or variables.
 
-Known boards can also be seeded into the deployed source catalog:
+To follow a known board, sign in and paste its URL under **Employer sources**.
 
-```bash
-curl -X POST "$API_BASE_URL/sources" \
-  -H 'Content-Type: application/json' \
-  -d '{"url":"https://jobs.lever.co/your-company"}'
-```
-
-After deployment, run a collection to refresh existing records with the current normalization and scoring. Check `GET /health/freshness`, `GET /jobs` and the dashboard's review actions. A local test run does not substitute for a Terraform drift check or a deployed smoke test.
+After deployment, run a collection to refresh existing records with the current normalization and scoring. Sign in and check collection health, the job list and the review actions. A local test run does not substitute for a Terraform drift check or a deployed smoke test.
 
 ## Development
 
@@ -114,7 +109,8 @@ After deployment, run a collection to refresh existing records with the current 
 python3 -m pip install -e ".[test]"
 python3 -m unittest discover -s tests -v
 node --check frontend/app.js
-node --test tests/frontend.test.cjs
+node --test tests/*.test.cjs
+terraform -chdir=infra/terraform init -backend=false && terraform -chdir=infra/terraform test
 ```
 
 CI runs Python regression tests, frontend checks and Terraform validation. Tests cover geography, role relevance, feedback, provider fields, shortlist freshness/deduplication, search pagination and preservation of review state.

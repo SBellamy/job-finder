@@ -33,10 +33,11 @@ jobs:
           node-version: "22"
 
       - name: Check frontend syntax
-        run: node --check frontend/app.js
+        run: |
+          for file in frontend/*.js; do node --check "$file"; done
 
       - name: Run frontend behavior tests
-        run: node --test tests/frontend.test.cjs
+        run: node --test tests/*.test.cjs
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -50,3 +51,7 @@ jobs:
             terraform -chdir="$root" init -backend=false -lockfile=readonly
             terraform -chdir="$root" validate
           done
+
+      # Mocked providers: no credentials and nothing is created.
+      - name: Test access rules
+        run: terraform -chdir=infra/terraform test

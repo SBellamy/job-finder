@@ -1,6 +1,7 @@
 """Check a deployed release without printing its URLs or any response body.
 
-Read-only. Expects API_BASE_URL and DASHBOARD_URL; run from the repository root.
+Read-only and signed out: it checks that private routes refuse anonymous requests,
+so it cannot see whether stored data loads. Expects API_BASE_URL and DASHBOARD_URL; run from the repository root.
 """
 
 from __future__ import annotations
@@ -13,8 +14,18 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-API_PATHS = ("/health", "/health/freshness", "/jobs?limit=1", "/digest?limit=1", "/sources")
-ASSETS = ("index.html", "styles.css", "app.js", "theme.js")
+PRIVATE_ROUTES = (
+    ("GET", "/health/freshness"),
+    ("GET", "/jobs?limit=1"),
+    ("GET", "/jobs/export?limit=1"),
+    ("GET", "/jobs/smoke-test"),
+    ("GET", "/digest?limit=1"),
+    ("GET", "/sources"),
+    ("POST", "/sources"),
+    ("PATCH", "/jobs/smoke-test"),
+    ("PATCH", "/sources/smoke-test"),
+)
+ASSETS = ("index.html", "styles.css", "app.js", "auth.js", "theme.js")
 
 
 def fetch(url: str, method: str = "GET", headers: dict[str, str] | None = None) -> tuple[int, bytes, dict[str, str]]:
@@ -38,26 +49,29 @@ def run_checks(api: str, dashboard: str, frontend: Path) -> list[str]:
         if not passed:
             failures.append(name)
 
-    for path in API_PATHS:
-        status, body, _ = fetch(api + path)
-        check(f"GET {path} returns 200", status == 200)
-        if path == "/health/freshness" and status == 200 and not json.loads(body).get("ok"):
-            # Stale data is a collector problem, not a bad release.
-            print("warn collection is stale; see the runbook")
+    status, _, _ = fetch(api + "/health")
+    check("GET /health returns 200", status == 200)
+    for method, path in PRIVATE_ROUTES:
+        status, _, _ = fetch(api + path, method=method)
+        check(f"{method} {path} is refused without sign-in", status == 401)
 
     _, _, headers = fetch(
         api + "/sources",
         method="OPTIONS",
-        headers={"Origin": dashboard, "Access-Control-Request-Method": "POST"},
+        headers={"Origin": dashboard, "Access-Control-Request-Method": "POST",
+                 "Access-Control-Request-Headers": "authorization,content-type"},
     )
     check("CORS allows POST /sources from the dashboard", headers.get("access-control-allow-origin") in (dashboard, "*"))
+    check("CORS allows the sign-in header", "authorization" in headers.get("access-control-allow-headers", "").lower())
 
     for asset in ASSETS:
         status, body, _ = fetch(f"{dashboard}/{asset}")
         check(f"dashboard serves this release's {asset}", status == 200 and body == (frontend / asset).read_bytes())
 
     status, body, _ = fetch(f"{dashboard}/config.json")
-    check("dashboard points at the deployed API", status == 200 and json.loads(body).get("apiBaseUrl", "").rstrip("/") == api)
+    config = json.loads(body) if status == 200 else {}
+    check("dashboard points at the deployed API", config.get("apiBaseUrl", "").rstrip("/") == api)
+    check("dashboard asks for sign-in", bool((config.get("auth") or {}).get("clientId")))
     return failures
 
 

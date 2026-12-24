@@ -37,6 +37,11 @@ locals {
       content_type  = "application/javascript; charset=utf-8"
       cache_control = "no-cache, no-store, must-revalidate"
     }
+    "auth.js" = {
+      path          = "${path.module}/../../frontend/auth.js"
+      content_type  = "application/javascript; charset=utf-8"
+      cache_control = "no-cache, no-store, must-revalidate"
+    }
     "theme.js" = {
       path          = "${path.module}/../../frontend/theme.js"
       content_type  = "application/javascript; charset=utf-8"
@@ -398,7 +403,7 @@ resource "aws_apigatewayv2_api" "http" {
   protocol_type = "HTTP"
 
   cors_configuration {
-    allow_headers = ["content-type"]
+    allow_headers = ["authorization", "content-type"]
     allow_methods = ["GET", "POST", "PATCH", "OPTIONS"]
     allow_origins = [var.allowed_origin]
   }
@@ -414,6 +419,7 @@ resource "aws_apigatewayv2_integration" "api" {
   payload_format_version = "2.0"
 }
 
+# Public: carries no data, and the release check uses it.
 resource "aws_apigatewayv2_route" "health" {
   api_id    = aws_apigatewayv2_api.http.id
   route_key = "GET /health"
@@ -421,59 +427,87 @@ resource "aws_apigatewayv2_route" "health" {
 }
 
 resource "aws_apigatewayv2_route" "health_freshness" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "GET /health/freshness"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "GET /health/freshness"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
 resource "aws_apigatewayv2_route" "jobs" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "GET /jobs"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "GET /jobs"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
 resource "aws_apigatewayv2_route" "job_detail" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "GET /jobs/{job_id}"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "GET /jobs/{job_id}"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
 resource "aws_apigatewayv2_route" "jobs_export" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "GET /jobs/export"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "GET /jobs/export"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
 resource "aws_apigatewayv2_route" "digest" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "GET /digest"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "GET /digest"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
 resource "aws_apigatewayv2_route" "sources" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "GET /sources"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "GET /sources"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
 resource "aws_apigatewayv2_route" "sources_create" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "POST /sources"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "POST /sources"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
 resource "aws_apigatewayv2_route" "source_update" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "PATCH /sources/{source_id}"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "PATCH /sources/{source_id}"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
 resource "aws_apigatewayv2_route" "job_update" {
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = "PATCH /jobs/{job_id}"
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "PATCH /jobs/{job_id}"
+  target               = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.sign_in.id
+  authorization_scopes = local.sign_in_scopes
 }
 
+# Public: browsers send CORS preflight requests without credentials.
 resource "aws_apigatewayv2_route" "options" {
   api_id    = aws_apigatewayv2_api.http.id
   route_key = "OPTIONS /{proxy+}"
@@ -484,6 +518,13 @@ resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.http.id
   name        = "$default"
   auto_deploy = true
+
+  # Shared by all callers, not per visitor. Extra requests get a 429 before they
+  # reach Lambda or DynamoDB, which bounds what a flood can cost.
+  default_route_settings {
+    throttling_rate_limit  = var.api_rate_limit
+    throttling_burst_limit = var.api_burst_limit
+  }
 
   access_log_settings {
     destination_arn = aws_cloudwatch_log_group.api_gateway.arn
@@ -682,9 +723,17 @@ resource "aws_s3_object" "dashboard_assets" {
 }
 
 resource "aws_s3_object" "dashboard_config" {
-  bucket        = aws_s3_bucket.dashboard.id
-  key           = "config.json"
-  content       = jsonencode({ apiBaseUrl = aws_apigatewayv2_api.http.api_endpoint })
+  bucket = aws_s3_bucket.dashboard.id
+  key    = "config.json"
+  # Public values only: a browser client ID is an identifier, not a secret.
+  content = jsonencode({
+    apiBaseUrl = aws_apigatewayv2_api.http.api_endpoint
+    auth = {
+      url      = local.sign_in_url
+      clientId = aws_cognito_user_pool_client.dashboard.id
+      scope    = join(" ", local.sign_in_scopes)
+    }
+  })
   content_type  = "application/json"
   cache_control = "no-cache, no-store, must-revalidate"
 }

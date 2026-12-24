@@ -12,9 +12,9 @@ Releases run from GitHub. [Deployment setup](deployment.md) explains the roles, 
    aws s3 cp "s3://$STATE_BUCKET/plans/<run>-<attempt>/plan.txt" -
    ```
 
-3. Stop on changes that do not belong to the release. Otherwise approve the `release` environment. The workflow applies that exact plan, clears the CloudFront cache if dashboard files changed, checks both Lambdas run the new package, and smoke-tests the API, CORS and dashboard. It refuses a plan made stale by another apply; run it again.
+3. Stop on changes that do not belong to the release. Otherwise approve the `release` environment. The workflow applies that exact plan, clears the CloudFront cache if dashboard files changed, checks both Lambdas run the new package, and smoke-tests the API, CORS and dashboard. The smoke test is signed out: it proves private routes refuse anonymous requests, not that stored data loads. It refuses a plan made stale by another apply; run it again.
 4. If collection changed, trigger one bounded run with an explicit source list and discovery disabled. Check its payload and CloudWatch results; the Lambda invocation status alone does not establish collector success.
-5. Check review persistence without altering an existing decision, and look at the dashboard.
+5. Sign in to the dashboard. Check that jobs load, and check review persistence without altering an existing decision.
 
 Current resources use the `job-finder` name even if the product branding changes. Do not rename data stores as part of a branding release.
 
@@ -49,7 +49,7 @@ Keep personal settings in the private `terraform.tfvars` in the state bucket, no
 ## Stale or empty feed
 
 - Read the shortlist diagnostics before changing thresholds: no discoveries, no remote/US matches, fit rejection and later deduplication/publication exclusions are different outcomes. Diagnostics are a capped sample and do not invent older picks.
-- Read `GET /health/freshness` (or the dashboard's Collection health panel). `latest_run` is the latest healthy or partial run; `latest_attempt` is the latest finished run of any health. A newer `degraded` attempt means most boards failed (read its `errors`); `empty` means boards answered with no postings at all, which usually points to a provider response or parser change rather than an empty market. `sources` counts followed/active boards fetched within the window, overdue past five days and currently failing; each source's `last_success_at` on `GET /sources` has the detail.
+- Read the dashboard's Collection health panel (`GET /health/freshness`, which needs sign-in). `latest_run` is the latest healthy or partial run; `latest_attempt` is the latest finished run of any health. A newer `degraded` attempt means most boards failed (read its `errors`); `empty` means boards answered with no postings at all, which usually points to a provider response or parser change rather than an empty market. `sources` counts followed/active boards fetched within the window, overdue past five days and currently failing; each source's `last_success_at` on `GET /sources` has the detail.
 - Check `collector_source_selection` logs for `overdue_count`: active/manual boards without a successful fetch in five days. Their open jobs are about to leave the seven-day view, so a rising count means the schedule or run budget is too small for the catalog. `collector_run_deadline` events show runs that stopped early to finish cleanly. A `running` crawl record older than the lock window marks a run that died without finishing.
 - Compare scheduler activity with the collector log group, error metrics and source catalog. Confirm the scheduler points to the intended function.
 - Run a bounded explicit-source collection to distinguish discovery failures from ATS/provider failures.
@@ -58,7 +58,7 @@ Keep personal settings in the private `terraform.tfvars` in the state bucket, no
 
 ## Privacy and access
 
-The current API does not authenticate users. Personal review notes and source controls require proper authorization before treating this as a shared production service. Keep the résumé PDF, conversation transcripts, credentials, state files and local variables out of Git. The public demo uses illustrative data.
+The deployed API requires sign-in for everything except `GET /health`. A `401` in the access log is a refused request; a `429` is the shared rate limit. [Deployment setup](deployment.md#sign-in) covers accounts, a lost authenticator and suspected misuse. All accounts share the same notes and source controls, so do not add other people. Keep the résumé PDF, conversation transcripts, credentials, state files and local variables out of Git. The public demo uses illustrative data.
 
 ## After an incident
 

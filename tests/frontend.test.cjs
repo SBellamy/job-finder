@@ -199,3 +199,39 @@ test('collection health with no successful run still reports the failed attempt'
   assert.equal(elements.get('#freshnessLastRun').textContent, 'No successful crawl');
   assert.match(elements.get('#freshnessAttempt').textContent, /Failed • 0\/3 boards ok/);
 });
+
+test('local mode calls the API without credentials', async () => {
+  const { context, run } = dashboard();
+  const calls = [];
+  context.fetch = async (url, options) => { calls.push(options); return { ok: true, status: 200, json: async () => ({ item: {} }) }; };
+  await run(`updateJob('one', {status: 'saved'})`);
+  assert.deepEqual(Object.keys(calls[0].headers), ['Content-Type']);
+});
+
+test('signed-out visitors see the sign-in panel and no data is requested', async () => {
+  const { context, elements, run } = dashboard();
+  elements.get('#signInButton').addEventListener = elements.get('#signOutButton').addEventListener = () => {};
+  elements.get('#signInPanel').hidden = true;
+  context.fetch = () => assert.fail('no request expected');
+  context.createAuth = () => ({ completeSignIn: async () => { throw new Error('Please try again.'); }, signedIn: () => false });
+  assert.equal(await run('startSession({})'), false);
+  assert.equal(elements.get('#top').hidden, true);
+  assert.equal(elements.get('#signInPanel').hidden, false);
+  assert.equal(elements.get('#signInMessage').textContent, 'Please try again.');
+});
+
+test('every API call goes through the signed-in session once there is one', async () => {
+  const { context, run } = dashboard();
+  const paths = [];
+  context.fetch = () => assert.fail('request skipped sign-in');
+  context.record = async (url) => { paths.push(new URL(url).pathname); return { ok: false, status: 500, json: async () => ({}) }; };
+  run('state.auth = { fetch: record }');
+  await Promise.allSettled([run('fetchJobs()'), run('fetchInsights()'), run(`updateJob('a', {})`), run(`updateSource('b', {})`), run('exportJobs()'), run(`loadJobDetail('c')`), run('followSource({ preventDefault() {} })')]);
+  assert.deepEqual(paths.sort(), ['/digest', '/health/freshness', '/jobs', '/jobs/a', '/jobs/c', '/jobs/export', '/sources', '/sources', '/sources/b']);
+});
+
+test('rate-limited requests explain what to do', async () => {
+  const { context, run } = dashboard();
+  context.fetch = async () => ({ ok: false, status: 429 });
+  await assert.rejects(run('fetchJobs()'), /Too many requests/);
+});

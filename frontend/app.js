@@ -1,5 +1,6 @@
 const state = {
   apiBaseUrl: "",
+  auth: null,
   jobs: [],
   filteredJobs: [],
   digest: null,
@@ -50,6 +51,11 @@ const elements = {
   freshnessSources: document.querySelector("#freshnessSources"),
   jobsGrid: document.querySelector("#jobsGrid"),
   template: document.querySelector("#jobCardTemplate"),
+  workspace: document.querySelector("#top"),
+  signInPanel: document.querySelector("#signInPanel"),
+  signInMessage: document.querySelector("#signInMessage"),
+  signInButton: document.querySelector("#signInButton"),
+  signOutButton: document.querySelector("#signOutButton"),
 };
 
 async function loadConfig() {
@@ -62,6 +68,35 @@ async function loadConfig() {
   } catch (_error) {
     return { apiBaseUrl: "http://localhost:3000" };
   }
+}
+
+async function apiFetch(url, options) {
+  const response = await (state.auth ? state.auth.fetch(url, options) : fetch(url, options));
+  if (response.status === 429) throw new Error("Too many requests. Wait a few seconds and try again.");
+  return response;
+}
+
+function showSignIn(message = "") {
+  elements.workspace.hidden = true;
+  elements.signOutButton.hidden = true;
+  elements.signInMessage.textContent = message;
+  elements.signInPanel.hidden = false;
+}
+
+async function startSession(config) {
+  state.auth = createAuth(config, { onSignedOut: showSignIn });
+  elements.signInButton.addEventListener("click", () => {
+    state.auth.signIn().catch((error) => { elements.signInMessage.textContent = error.message; });
+  });
+  elements.signOutButton.addEventListener("click", () => state.auth.signOut());
+  let message = "";
+  try { await state.auth.completeSignIn(); } catch (error) { message = error.message; }
+  if (!state.auth.signedIn()) {
+    showSignIn(message);
+    return false;
+  }
+  elements.signOutButton.hidden = false;
+  return true;
 }
 
 function foundAfter() {
@@ -261,7 +296,7 @@ async function fetchJobs({ append = false } = {}) {
     elements.loadMoreButton.disabled = true;
     elements.loadMoreButton.textContent = "Loading...";
   }
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await apiFetch(url, { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`API ${response.status}`);
   }
@@ -537,7 +572,7 @@ async function fetchInsights() {
   ];
   await Promise.all(sections.map(async (section) => {
     try {
-      const response = await fetch(section.url, { cache: "no-store" });
+      const response = await apiFetch(section.url, { cache: "no-store" });
       if (!response.ok) throw new Error(`Unable to load (${response.status})`);
       const data = await response.json();
       if (request === state.insightsRequest) section.apply(data);
@@ -557,7 +592,7 @@ async function followSource(event) {
   button.disabled = true;
   elements.sourceMessage.textContent = "Following board...";
   try {
-    const response = await fetch(new URL("/sources", state.apiBaseUrl), {
+    const response = await apiFetch(new URL("/sources", state.apiBaseUrl), {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: elements.sourceUrl.value.trim() }),
     });
@@ -572,7 +607,7 @@ async function followSource(event) {
 
 async function updateJob(jobId, payload) {
   const url = new URL(`/jobs/${jobId}`, state.apiBaseUrl);
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -592,7 +627,7 @@ async function updateJob(jobId, payload) {
 
 async function updateSource(sourceId, payload) {
   const url = new URL(`/sources/${encodeURIComponent(sourceId)}`, state.apiBaseUrl);
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -610,7 +645,7 @@ async function exportJobs() {
   elements.exportButton.disabled = true;
   elements.exportButton.textContent = "Exporting...";
   try {
-    const response = await fetch(buildExportUrl(), { cache: "no-store" });
+    const response = await apiFetch(buildExportUrl(), { cache: "no-store" });
     if (!response.ok) {
       throw new Error(`Export failed with ${response.status}`);
     }
@@ -636,7 +671,7 @@ async function loadJobDetail(jobId) {
     return existing;
   }
   const url = new URL(`/jobs/${jobId}`, state.apiBaseUrl);
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await apiFetch(url, { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Detail failed with ${response.status}`);
   }
@@ -786,6 +821,7 @@ async function init() {
     banner.textContent = "Demo mode · Illustrative jobs and companies. Changes are temporary; application links are examples.";
     document.querySelector(".shell").prepend(banner);
   }
+  if (config.auth && !(await startSession(config.auth))) return;
   restorePreferences();
   updateSourceFilter();
   let filterTimer;

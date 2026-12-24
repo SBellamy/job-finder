@@ -11,7 +11,7 @@ How the GitHub release path is built, how to set it up once, and how to recover 
 | Release | `.github/workflows/deploy.yml` | Started by hand from `main` |
 
 - **Plan role** (`release-plan` environment, no approval): reads the stack, state and private variables, and saves plans. It cannot read stored jobs or notes.
-- **Deploy role** (`release` environment, approval required): updates Lambda code and settings, dashboard files, API routes, schedules, alarms and log retention. IAM, tables, buckets, CloudFront settings and deletions of those are blocked by the plan check and by IAM; an administrator applies them by hand.
+- **Deploy role** (`release` environment, approval required): updates Lambda code and settings, dashboard files, API routes, schedules, alarms and log retention. IAM, tables, buckets, CloudFront, sign-in and API settings, and deletions of those, are blocked by the plan check and by IAM; an administrator applies them by hand.
 - Both roles require this repository's immutable ID, the `main` branch and their own environment. Fork pull requests get no OIDC token or secrets. Comment-triggered workflows run on `main` but outside these environments, so they cannot use the roles.
 - The repository and its logs are public. Private values stay in `terraform.tfvars` in the state bucket, never in GitHub. Full plans and Terraform output go to `plans/<run>-<attempt>/` in the same bucket and expire after 14 days; the log shows only addresses, actions and attribute names.
 
@@ -91,6 +91,45 @@ Also require pull requests and the `validate` check on `main`. Code on `main` ru
 **7. Merge and release.** Merge the pull request that adds the S3 backend, then run the Deploy workflow. The first plan should match step 4.
 
 **Backing out.** Until the first apply after step 3, the S3 state is only a copy: put the backup files back in `LIVE` and leave the pull request unmerged. After an apply the backup is stale; use the recovery steps below instead.
+
+## Sign-in
+
+### First rollout
+
+The release workflow cannot create the sign-in resources, so an administrator applies this change once by hand, from an up-to-date `main`. Set `STATE_BUCKET` and `distribution` as in the one-time setup, and check that `allowed_origin` in the private variables is the dashboard URL.
+
+1. Apply `infra/bootstrap` first. It lets the release roles read sign-in settings; without it, later plans fail.
+
+   ```bash
+   terraform -chdir=infra/bootstrap init -backend-config="bucket=$STATE_BUCKET"
+   terraform -chdir=infra/bootstrap apply -var "dashboard_distribution_id=$distribution"
+   ```
+
+2. Apply `infra/terraform` using the runbook's [changes applied by hand](runbook.md#changes-applied-by-hand). Expect new Cognito resources and an authorizer, updates to the API, its stage, nine routes, the Lambdas and the dashboard files, and no destroys. From here the dashboard is closed until step 3.
+3. Create your account, below.
+4. From the repository root, check that anonymous requests are refused, then sign in and check that jobs load.
+
+   ```bash
+   export API_BASE_URL="$(terraform -chdir=infra/terraform output -raw api_base_url)"
+   export DASHBOARD_URL="$(terraform -chdir=infra/terraform output -raw dashboard_url)"
+   python3 .github/scripts/smoke_test.py
+   ```
+
+Reverting this change would make the API public again.
+
+### Accounts
+
+```bash
+pool="$(terraform -chdir=infra/terraform output -raw user_pool_id)"
+email=you@example.com
+aws cognito-idp admin-create-user --user-pool-id "$pool" --username "$email" \
+  --user-attributes Name=email,Value="$email" Name=email_verified,Value=true
+```
+
+Cognito emails a temporary password that lasts three days. The first sign-in asks for a new password and an authenticator app.
+
+- **Lost authenticator.** Run `aws cognito-idp admin-delete-user --user-pool-id "$pool" --username "$email"`, then create the account again. Jobs and notes are not tied to the account.
+- **Suspected misuse.** Run `aws cognito-idp admin-user-global-sign-out` with the same arguments, then reset the password. An access token already issued can work for up to 15 more minutes.
 
 ## State recovery
 
