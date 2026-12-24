@@ -56,6 +56,8 @@ button, a, summary, input, select, textarea { -webkit-tap-highlight-color: trans
 .topbar nav a { text-decoration: none; color: var(--muted); font-size: 13px; }
 .topbar nav a:hover { color: var(--ink); }
 .theme-toggle { min-width: 108px; }
+.sign-in { max-width: 520px; padding: 96px 0; }
+.sign-in button { margin: 26px 0 14px; min-width: 140px; }
 .hero { display: grid; grid-template-columns: 1.3fr 1fr; align-items: center; gap: 40px; padding: 50px 0 42px; }
 .eyebrow { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 10px; font-weight: 650; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .hero .eyebrow span { width: 6px; height: 6px; border-radius: 100%; background: var(--signal); }

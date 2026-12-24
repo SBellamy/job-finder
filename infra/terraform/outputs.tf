@@ -32,3 +32,8 @@ output "dashboard_distribution_id" {
   description = "CloudFront distribution to invalidate after a dashboard release."
   value       = aws_cloudfront_distribution.dashboard.id
 }
+
+output "user_pool_id" {
+  description = "Cognito user pool holding dashboard accounts."
+  value       = aws_cognito_user_pool.dashboard.id
+}

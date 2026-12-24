@@ -6,6 +6,7 @@
     <meta name="color-scheme" content="dark light" />
     <title>Job Finder | Your search workspace</title>
     <script src="./theme.js"></script>
+    <script src="./auth.js"></script>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -21,7 +22,15 @@
           <a href="#allRoles">All roles</a>
         </nav>
         <button class="ghost theme-toggle" id="themeToggle" type="button">Light mode</button>
+        <button class="ghost" id="signOutButton" type="button" hidden>Sign out</button>
       </header>
+
+      <section class="sign-in" id="signInPanel" aria-labelledby="signInTitle" hidden>
+        <h1 id="signInTitle">Sign in to your <em>workspace.</em></h1>
+        <p class="lede">This dashboard is private. Accounts are created by its owner.</p>
+        <button class="primary" id="signInButton" type="button">Sign in</button>
+        <p class="muted" id="signInMessage" role="status"></p>
+      </section>
 
       <main id="top">
         <section class="hero" aria-labelledby="pageTitle">

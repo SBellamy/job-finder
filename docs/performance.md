@@ -56,4 +56,4 @@ The indexes add storage and write amplification: each collection or review updat
 
 Global indexes are eventually consistent, so a just-reviewed job can briefly reflect older state after refresh. Deep offset pagination replays earlier pages. Full-description text search still scans the base table; the deployed `search=Terraform` smoke request took 17.965 seconds. It remains slow, and filtered broad exports need a bounded or asynchronous search path. The digest reads a recent window and has candidate/review-history caps. None of these timings imply that arbitrary searches are equally fast.
 
-The API still needs authentication for private review data, and closed-job reconciliation is unfinished. These remain release gates for a shared production service. See the [roadmap](roadmap.md), [architecture](architecture.md), and [migration and rollback procedure](feed-indexes.md).
+These timings predate sign-in, which adds a token check at API Gateway. Closed-job reconciliation is unfinished and remains a release gate for a shared production service. See the [roadmap](roadmap.md), [architecture](architecture.md), and [migration and rollback procedure](feed-indexes.md).

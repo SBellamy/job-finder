@@ -13,14 +13,16 @@ flowchart LR
     Collector --> Raw[(S3 raw payloads)]
     Collector --> Metrics[CloudWatch logs and metrics]
     Browser[Dashboard] --> CDN[CloudFront and private S3]
+    Browser --> SignIn[Cognito sign-in]
     Browser --> Gateway[API Gateway]
+    SignIn -. signing keys .-> Gateway
     Gateway --> API[API Lambda]
     API --> Jobs
     API --> Sources
     API --> Runs
 ```
 
-Terraform packages the Python source and uploads the three static frontend assets plus a generated API configuration. The CLI uses local JSON repositories; the local HTTP server shares the same API application functions as Lambda. Demo mode uses a temporary directory and illustrative fixtures.
+Terraform packages the Python source and uploads the static frontend assets plus a generated API configuration. The CLI uses local JSON repositories; the local HTTP server shares the same API application functions as Lambda. Demo mode uses a temporary directory and illustrative fixtures.
 
 ## Data and review state
 
@@ -29,6 +31,15 @@ Provider-specific adapters produce a common record before normalization and rank
 The source catalog persists board identity, health, manual priority and blocking. Scheduled selection reserves space for manual/boosted sources, exploration and low-value rechecks, then rotates previously checked boards oldest-first. Discovery cannot monopolize the run budget. Source quality display order is separate from collection scheduling; explicit runs also honor stored block/disable controls. Company size and tags survive catalog round-trips. Search discovery supplements known boards; seeded/manual boards are prioritized. Source quality counts strong eligible matches rather than treating all high keyword scores as useful results.
 
 Feedback distinguishes intent: a duplicate, location mismatch or timing dismissal does not teach a dislike of that title. A company-fit dismissal affects the company, while off-target role feedback affects title tokens. The AWS feedback projection includes the dismiss reason, matching local behavior.
+
+## Access
+
+- One Cognito user pool holds the dashboard's accounts. Only an administrator can create them, and each needs a password and an authenticator app.
+- The dashboard signs in on Cognito's hosted page using the authorization code flow with PKCE. It holds no client secret. Tokens stay in `sessionStorage`, so closing the tab ends the session on that device.
+- API Gateway validates the access token (signature, issuer, client, expiry, scope) before invoking Lambda. Only `GET /health` and CORS preflight are open. The API Lambda also refuses any other request without verified claims, so a route added without the authorizer stays closed.
+- Access tokens last 15 minutes and renew for up to a day. API Gateway checks them offline, so an access token already issued works until it expires, even after sign-out.
+- Every account sees the same data. Separate users would need per-user review state first.
+- Requests are limited to 10 per second with bursts of 20 (`api_rate_limit`, `api_burst_limit`). The limit is shared by all callers and AWS applies it on a best-effort basis: it bounds cost, but a flood can still slow the owner down. Per-visitor limits would need a different API type or a WAF in front.
 
 ## Ranking and presentation
 
@@ -54,6 +65,6 @@ The shortlist uses a bounded first-seen window, country confirmation by default,
 - The shortlist considers at most 1,000 recent candidates and 1,000 reviewed records per request. It is a personal-scale feed.
 - Missing/closed reconciliation uses validated complete Ashby/Greenhouse snapshots, with repeated checks separated by 12 hours before closure. Other providers rely on last-seen filtering. Review history is retained. See [availability and concurrency rules](availability.md).
 - Search indexing is incomplete. The starter catalog is a small verified starting point, not comprehensive market coverage.
-- The deployed API has no user authentication; CORS is not access control. Authenticated review writes are needed before offering this as a shared service.
+- The deployed API is for one owner. CORS is not access control; the token check is.
 - Terraform manages the resources, but a clean local test run does not establish that the deployed environment has no drift. Check a real plan and perform a deployed smoke test when releasing.
 - Budget alarms notify; they do not stop spending.

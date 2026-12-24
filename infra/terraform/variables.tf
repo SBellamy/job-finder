@@ -22,6 +22,18 @@ variable "allowed_origin" {
   default     = "*"
 }
 
+variable "api_rate_limit" {
+  description = "Sustained API requests per second, shared by all callers."
+  type        = number
+  default     = 10
+}
+
+variable "api_burst_limit" {
+  description = "API requests allowed in a short burst, shared by all callers."
+  type        = number
+  default     = 20
+}
+
 variable "force_destroy_buckets" {
   description = "Allow Terraform to destroy non-empty S3 buckets."
   type        = bool

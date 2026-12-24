@@ -212,6 +212,17 @@ data "aws_iam_policy_document" "read" {
     resources = local.log_group_arns
   }
 
+  # Sign-in settings only: these calls cannot list or read accounts.
+  statement {
+    sid = "ReadSignIn"
+    actions = [
+      "cognito-idp:DescribeUserPool",
+      "cognito-idp:DescribeUserPoolClient",
+      "cognito-idp:GetUserPoolMfaConfig",
+    ]
+    resources = ["arn:aws:cognito-idp:${local.regional}:userpool/*"]
+  }
+
   # These list/describe calls do not support narrower resources.
   statement {
     sid = "DescribeAccountWide"
@@ -219,6 +230,7 @@ data "aws_iam_policy_document" "read" {
       "cloudfront:GetCachePolicy",
       "cloudfront:ListCachePolicies",
       "cloudwatch:DescribeAlarms",
+      "cognito-idp:DescribeUserPoolDomain",
       "logs:DescribeLogGroups",
     ]
     resources = ["*"]

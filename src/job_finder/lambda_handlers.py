@@ -109,7 +109,7 @@ def _response(status_code: int, payload: dict[str, Any]) -> dict[str, Any]:
         "headers": {
             "Content-Type": "application/json",
             "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Headers": "content-type",
+            "Access-Control-Allow-Headers": "authorization,content-type",
             "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
         },
         "body": json.dumps(payload, default=_json_default),
@@ -121,7 +121,7 @@ def _raw_response(status_code: int, body: str, *, content_type: str, filename: s
     headers = {
         "Content-Type": content_type,
         "Access-Control-Allow-Origin": origin,
-        "Access-Control-Allow-Headers": "content-type",
+        "Access-Control-Allow-Headers": "authorization,content-type",
         "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
         "Access-Control-Expose-Headers": "content-disposition",
     }
@@ -144,6 +144,12 @@ def collector_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     return _response(200, {"run": run.to_item()})
 
 
+def _signed_in(event: dict[str, Any]) -> bool:
+    """API Gateway adds these claims only after validating the token."""
+    authorizer = (event.get("requestContext") or {}).get("authorizer") or {}
+    return bool(((authorizer.get("jwt") or {}).get("claims") or {}).get("sub"))
+
+
 def api_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     method = ((event.get("requestContext") or {}).get("http") or {}).get("method", "GET")
     path = event.get("rawPath", "/")
@@ -151,6 +157,9 @@ def api_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         return _response(200, {"ok": True})
     if method == "GET" and path == "/health":
         return _response(200, {"ok": True})
+    # Backstop: a route added without the authorizer stays closed.
+    if not _signed_in(event):
+        return _response(401, {"error": "Sign in required"})
 
     try:
         repository = _repository()
